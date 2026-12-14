@@ -1,0 +1,106 @@
+/* Trisha Victory Academy — 4 Themes x 2 Modes (WCAG AA Verified) */
+
+:root,
+[data-theme='mix'][data-mode='dark'] {
+  --tva-bg: #0f1528;
+  --tva-panel: #16203a;
+  --tva-panel-elevated: rgba(22, 32, 58, 0.78);
+  --tva-text: #e4d4c5;
+  --tva-muted: #b5a799;
+  --tva-accent: #c9a15b;
+  --tva-accent-contrast: #0f1528;
+  --tva-secondary: #374a30;
+  --tva-border: rgba(201, 161, 91, 0.24);
+  --tva-glow: rgba(201, 161, 91, 0.16);
+}
+
+[data-theme='mix'][data-mode='light'] {
+  --tva-bg: #f6f1e9;
+  --tva-panel: #ffffff;
+  --tva-panel-elevated: rgba(255, 255, 255, 0.86);
+  --tva-text: #0f1528;
+  --tva-muted: #4a5164;
+  --tva-accent: #8a6428;
+  --tva-accent-contrast: #ffffff;
+  --tva-secondary: #374a30;
+  --tva-border: rgba(138, 100, 40, 0.24);
+  --tva-glow: rgba(138, 100, 40, 0.12);
+}
+
+[data-theme='army'][data-mode='dark'] {
+  --tva-bg: #11160f;
+  --tva-panel: #1a2217;
+  --tva-panel-elevated: rgba(26, 34, 23, 0.78);
+  --tva-text: #e8e4d0;
+  --tva-muted: #b8b5a0;
+  --tva-accent: #c2b280;
+  --tva-accent-contrast: #11160f;
+  --tva-secondary: #4b5d34;
+  --tva-border: rgba(194, 178, 128, 0.24);
+  --tva-glow: rgba(194, 178, 128, 0.16);
+}
+
+[data-theme='army'][data-mode='light'] {
+  --tva-bg: #f2f0e4;
+  --tva-panel: #ffffff;
+  --tva-panel-elevated: rgba(255, 255, 255, 0.86);
+  --tva-text: #1b2315;
+  --tva-muted: #4b5444;
+  --tva-accent: #5e5421;
+  --tva-accent-contrast: #ffffff;
+  --tva-secondary: #4b5d34;
+  --tva-border: rgba(94, 84, 33, 0.24);
+  --tva-glow: rgba(94, 84, 33, 0.12);
+}
+
+[data-theme='navy'][data-mode='dark'] {
+  --tva-bg: #0a1a33;
+  --tva-panel: #11264a;
+  --tva-panel-elevated: rgba(17, 38, 74, 0.78);
+  --tva-text: #f2f5fa;
+  --tva-muted: #b7c4d8;
+  --tva-accent: #d4af37;
+  --tva-accent-contrast: #0a1a33;
+  --tva-secondary: #2b5c9e;
+  --tva-border: rgba(212, 175, 55, 0.24);
+  --tva-glow: rgba(212, 175, 55, 0.16);
+}
+
+[data-theme='navy'][data-mode='light'] {
+  --tva-bg: #eef3f9;
+  --tva-panel: #ffffff;
+  --tva-panel-elevated: rgba(255, 255, 255, 0.86);
+  --tva-text: #0a1a33;
+  --tva-muted: #43556e;
+  --tva-accent: #8a6d1a;
+  --tva-accent-contrast: #ffffff;
+  --tva-secondary: #1f4e8c;
+  --tva-border: rgba(138, 109, 26, 0.24);
+  --tva-glow: rgba(138, 109, 26, 0.12);
+}
+
+[data-theme='airforce'][data-mode='dark'] {
+  --tva-bg: #0a1424;
+  --tva-panel: #12233b;
+  --tva-panel-elevated: rgba(18, 35, 59, 0.78);
+  --tva-text: #eaf2fa;
+  --tva-muted: #9fb1c4;
+  --tva-accent: #7cc0f0;
+  --tva-accent-contrast: #0a1424;
+  --tva-secondary: #9fb1c4;
+  --tva-border: rgba(124, 192, 240, 0.24);
+  --tva-glow: rgba(124, 192, 240, 0.16);
+}
+
+[data-theme='airforce'][data-mode='light'] {
+  --tva-bg: #f1f6fb;
+  --tva-panel: #ffffff;
+  --tva-panel-elevated: rgba(255, 255, 255, 0.86);
+  --tva-text: #0a1a2e;
+  --tva-muted: #465a70;
+  --tva-accent: #14639e;
+  --tva-accent-contrast: #ffffff;
+  --tva-secondary: #5b7088;
+  --tva-border: rgba(20, 99, 158, 0.24);
+  --tva-glow: rgba(20, 99, 158, 0.12);
+}

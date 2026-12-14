@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <!-- Outer crest ring -->
+  <path
+    fill="#C9A15B"
+    fill-rule="evenodd"
+    d="M200 18 A182 182 0 1 1 199.9 18 Z M200 32 A168 168 0 1 0 200.1 32 Z"
+  />
+  <!-- Inner medallion disc -->
+  <circle cx="200" cy="200" r="164" fill="#0F1528" />
+  <!-- Three stars -->
+  <polygon
+    fill="#C9A15B"
+    points="200,52 206,68 223,68 209,78 214,94 200,84 186,94 191,78 177,68 194,68"
+  />
+  <polygon
+    fill="#C9A15B"
+    points="154,68 158,80 171,80 161,87 164,99 154,92 144,99 147,87 137,80 150,80"
+  />
+  <polygon
+    fill="#C9A15B"
+    points="246,68 250,80 263,80 253,87 256,99 246,92 236,99 239,87 229,80 242,80"
+  />
+  <!-- Left laurel wreath arc -->
+  <path
+    fill="#E4D4C5"
+    d="M84 218 C70 176 78 128 112 94 C104 128 102 172 110 214 Z"
+  />
+  <!-- Right laurel wreath arc -->
+  <path
+    fill="#E4D4C5"
+    d="M316 218 C330 176 322 128 288 94 C296 128 298 172 290 214 Z"
+  />
+  <!-- Central officer silhouette crest -->
+  <path
+    fill="#E4D4C5"
+    d="M174 218 L174 176 C174 166 184 160 200 160 C216 160 226 166 226 176 L226 218 Z"
+  />
+  <circle cx="200" cy="142" r="14" fill="#E4D4C5" />
+  <path
+    fill="#E4D4C5"
+    d="M185 128 L200 118 L215 128 L212 134 L188 134 Z"
+  />
+  <!-- Side officer silhouettes -->
+  <path
+    fill="#E4D4C5"
+    d="M132 218 L132 184 C132 176 140 172 152 172 C162 172 168 176 168 184 L168 218 Z"
+  />
+  <circle cx="150" cy="158" r="11" fill="#E4D4C5" />
+  <path
+    fill="#E4D4C5"
+    d="M232 218 L232 184 C232 176 238 172 248 172 C260 172 268 176 268 184 L268 218 Z"
+  />
+  <circle cx="250" cy="158" r="11" fill="#E4D4C5" />
+  <!-- Ribbon banner -->
+  <path
+    fill="#374A30"
+    d="M28 214 L372 214 L356 244 L372 274 L28 274 L44 244 Z"
+  />
+  <!-- Lower crest bar -->
+  <rect x="128" y="290" width="144" height="10" rx="5" fill="#C9A15B" />
+</svg>

@@ -1,0 +1,57 @@
+@import './styles/themes.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: var(--tva-bg);
+    color: var(--tva-text);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    transition: background-color 240ms ease, color 240ms ease;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--tva-accent);
+    color: var(--tva-accent-contrast);
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--tva-accent);
+    outline-offset: 2px;
+  }
+}
+
+.tva-glass {
+  background-color: var(--tva-panel-elevated);
+  border: 1px solid var(--tva-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 12px 32px -12px rgba(0, 0, 0, 0.35),
+    0 0 24px -6px var(--tva-glow);
+}
+
+.tva-grid-backdrop {
+  background-image:
+    radial-gradient(circle at 50% 42%, var(--tva-glow) 0%, transparent 58%),
+    linear-gradient(to right, var(--tva-border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--tva-border) 1px, transparent 1px);
+  background-size: 100% 100%, 64px 64px, 64px 64px;
+  background-position: center center;
+}
+
+.tva-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
