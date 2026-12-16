@@ -9,7 +9,8 @@ interface BatchVideoRow {
   title: string;
   topic: string | null;
   date_label: string | null;
-  video_url: string;
+  video_url: string | null;
+  storage_path: string | null;
 }
 
 interface BatchRow {
@@ -49,7 +50,7 @@ export const BatchesAndCodesPage: React.FC = () => {
         .order('created_at', { ascending: false }),
       supabase
         .from('batch_videos')
-        .select('id, batch_id, title, topic, date_label, video_url')
+        .select('id, batch_id, title, topic, date_label, video_url, storage_path')
         .order('created_at', { ascending: true }),
     ]);
 
@@ -205,10 +206,42 @@ export const BatchesAndCodesPage: React.FC = () => {
 
   const handleAddBatchVideo = async (
     batchId: string,
-    payload: { title: string; topic: string; dateLabel: string; videoUrl: string }
+    payload: {
+      title: string;
+      topic: string;
+      dateLabel: string;
+      videoUrl: string;
+      videoFile: File | null;
+    }
   ) => {
     if (!supabase) return;
     setErrorMsg(null);
+
+    let storagePath: string | null = null;
+    if (payload.videoFile) {
+      const allowed = ['video/mp4', 'video/webm', 'video/quicktime'];
+      if (!allowed.includes(payload.videoFile.type)) {
+        setErrorMsg('Only MP4, WebM, or MOV video files are allowed.');
+        return;
+      }
+      if (payload.videoFile.size > 50 * 1024 * 1024) {
+        setErrorMsg('Uploaded video file must be 50 MB or smaller (use a Video URL for larger files).');
+        return;
+      }
+      const ext = payload.videoFile.name.split('.').pop()?.toLowerCase() ?? 'mp4';
+      storagePath = `${batchId}/${crypto.randomUUID()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('videos')
+        .upload(storagePath, payload.videoFile, { contentType: payload.videoFile.type });
+      if (upErr) {
+        setErrorMsg(upErr.message);
+        return;
+      }
+    } else if (!payload.videoUrl.trim()) {
+      setErrorMsg('Please upload a video file or enter a video URL.');
+      return;
+    }
+
     const { data, error } = await supabase
       .from('batch_videos')
       .insert({
@@ -216,28 +249,37 @@ export const BatchesAndCodesPage: React.FC = () => {
         title: payload.title.trim(),
         topic: payload.topic.trim() || null,
         date_label: payload.dateLabel.trim() || null,
-        video_url: payload.videoUrl.trim(),
+        video_url: payload.videoUrl.trim() || null,
+        storage_path: storagePath,
       })
       .select()
       .single();
 
     if (error) {
+      if (storagePath) await supabase.storage.from('videos').remove([storagePath]);
       setErrorMsg(error.message);
       return;
     }
-    await logAudit('batch_video_added', data.id, { batchId, title: data.title });
+    await logAudit('batch_video_added', data.id, {
+      batchId,
+      title: data.title,
+      uploadedFile: Boolean(storagePath),
+    });
     await fetchBatches();
   };
 
-  const handleDeleteBatchVideo = async (videoId: string) => {
+  const handleDeleteBatchVideo = async (video: BatchVideoRow) => {
     if (!supabase) return;
     setErrorMsg(null);
-    const { error } = await supabase.from('batch_videos').delete().eq('id', videoId);
+    if (video.storage_path) {
+      await supabase.storage.from('videos').remove([video.storage_path]);
+    }
+    const { error } = await supabase.from('batch_videos').delete().eq('id', video.id);
     if (error) {
       setErrorMsg(error.message);
       return;
     }
-    await logAudit('batch_video_deleted', videoId, {});
+    await logAudit('batch_video_deleted', video.id, {});
     await fetchBatches();
   };
 
@@ -398,9 +440,15 @@ interface BatchItemCardProps {
   onDelete: (batch: BatchRow) => Promise<void>;
   onAddVideo: (
     batchId: string,
-    payload: { title: string; topic: string; dateLabel: string; videoUrl: string }
+    payload: {
+      title: string;
+      topic: string;
+      dateLabel: string;
+      videoUrl: string;
+      videoFile: File | null;
+    }
   ) => Promise<void>;
-  onDeleteVideo: (videoId: string) => Promise<void>;
+  onDeleteVideo: (video: BatchVideoRow) => Promise<void>;
 }
 
 const BatchItemCard: React.FC<BatchItemCardProps> = ({
@@ -418,6 +466,8 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
   const [vidTopic, setVidTopic] = useState('');
   const [vidDate, setVidDate] = useState('');
   const [vidUrl, setVidUrl] = useState('');
+  const [vidFile, setVidFile] = useState<File | null>(null);
+  const [uploadingVid, setUploadingVid] = useState(false);
 
   return (
     <div className="tva-glass rounded-2xl p-5">
@@ -499,67 +549,80 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
         </label>
       </div>
 
-      {/* Normal / Direct Video URLs */}
+      {/* Normal / Direct Video Uploads & URLs */}
       <div className="mt-4 space-y-3 border-t border-tva-border/60 pt-4">
         <p className="tva-label flex items-center gap-1.5 text-tva-accent">
           <Film className="h-3.5 w-3.5" aria-hidden="true" />
-          Normal Video URLs (MP4, WebM, Drive, Vimeo, or single video links)
+          Upload Video File (up to 50 MB) or Paste Video URL
         </p>
 
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!vidTitle.trim() || !vidUrl.trim()) return;
+            if (!vidTitle.trim() || (!vidUrl.trim() && !vidFile)) return;
+            setUploadingVid(true);
             await onAddVideo(batch.id, {
               title: vidTitle,
               topic: vidTopic,
               dateLabel: vidDate,
               videoUrl: vidUrl,
+              videoFile: vidFile,
             });
+            setUploadingVid(false);
             setVidTitle('');
             setVidTopic('');
             setVidDate('');
             setVidUrl('');
+            setVidFile(null);
           }}
-          className="grid gap-2 sm:grid-cols-4"
+          className="space-y-2"
         >
-          <input
-            type="text"
-            required
-            value={vidTitle}
-            onChange={(e) => setVidTitle(e.target.value)}
-            placeholder="Video title"
-            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-          />
-          <input
-            type="text"
-            value={vidTopic}
-            onChange={(e) => setVidTopic(e.target.value)}
-            placeholder="Topic (optional)"
-            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-          />
-          <input
-            type="text"
-            value={vidDate}
-            onChange={(e) => setVidDate(e.target.value)}
-            placeholder="Date (optional)"
-            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-          />
-          <div className="flex gap-2">
+          <div className="grid gap-2 sm:grid-cols-4">
+            <input
+              type="text"
+              required
+              value={vidTitle}
+              onChange={(e) => setVidTitle(e.target.value)}
+              placeholder="Video title"
+              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
+            />
+            <input
+              type="text"
+              value={vidTopic}
+              onChange={(e) => setVidTopic(e.target.value)}
+              placeholder="Topic (optional)"
+              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
+            />
+            <input
+              type="text"
+              value={vidDate}
+              onChange={(e) => setVidDate(e.target.value)}
+              placeholder="Date (optional)"
+              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
+            />
             <input
               type="url"
-              required
               value={vidUrl}
               onChange={(e) => setVidUrl(e.target.value)}
-              placeholder="https://...video.mp4"
-              className="min-w-0 flex-1 rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
+              placeholder="Or paste URL (https://...)"
+              disabled={Boolean(vidFile)}
+              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text disabled:opacity-40"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime"
+              onChange={(e) => setVidFile(e.target.files?.[0] ?? null)}
+              className="text-xs text-tva-muted"
             />
             <button
               type="submit"
-              disabled={busy}
-              className="rounded-xl bg-tva-accent px-3 py-1.5 text-xs font-semibold text-tva-accent-contrast"
+              disabled={busy || uploadingVid}
+              className="rounded-xl bg-tva-accent px-4 py-1.5 text-xs font-semibold text-tva-accent-contrast disabled:opacity-50"
             >
-              Add
+              {uploadingVid ? 'Uploading…' : 'Add Video'}
             </button>
           </div>
         </form>
@@ -577,13 +640,15 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
                     {v.title}
                     {v.date_label ? ` · ${v.date_label}` : ''}
                   </p>
-                  <p className="truncate text-[11px] text-tva-muted">{v.video_url}</p>
+                  <p className="truncate text-[11px] text-tva-muted">
+                    {v.storage_path ? 'Private Uploaded Video' : v.video_url}
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onDeleteVideo(v.id)}
+                  onClick={() => onDeleteVideo(v)}
                   className="rounded-lg border border-red-400/40 p-1 text-red-300 hover:bg-red-950/40"
-                  aria-label="Delete video URL"
+                  aria-label="Delete video"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

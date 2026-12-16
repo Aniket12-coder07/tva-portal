@@ -19,7 +19,8 @@ interface BatchVideoRow {
   title: string;
   topic: string | null;
   date_label: string | null;
-  video_url: string;
+  video_url: string | null;
+  storage_path: string | null;
 }
 
 function isDirectVideoFile(url: string): boolean {
@@ -64,6 +65,8 @@ export const RecordingsPage: React.FC = () => {
 
   const [directVideos, setDirectVideos] = useState<BatchVideoRow[]>([]);
   const [selectedDirect, setSelectedDirect] = useState<BatchVideoRow | null>(null);
+  const [signedDirectUrl, setSignedDirectUrl] = useState<string | null>(null);
+  const [signingVideo, setSigningVideo] = useState(false);
 
   const [topicFilter, setTopicFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('ALL');
@@ -84,7 +87,7 @@ export const RecordingsPage: React.FC = () => {
         supabase
           ? supabase
               .from('batch_videos')
-              .select('id, title, topic, date_label, video_url')
+              .select('id, title, topic, date_label, video_url, storage_path')
               .order('sort_order', { ascending: true })
               .order('created_at', { ascending: true })
           : Promise.resolve({ data: [] }),
@@ -112,6 +115,34 @@ export const RecordingsPage: React.FC = () => {
 
     loadRecordings();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedDirect) {
+      setSignedDirectUrl(null);
+      return;
+    }
+    if (!selectedDirect.storage_path) {
+      setSignedDirectUrl(selectedDirect.video_url);
+      return;
+    }
+
+    setSigningVideo(true);
+    setSignedDirectUrl(null);
+    callEdgeFunction<{ signedUrl?: string }>(
+      'get-signed-video-url',
+      { videoId: selectedDirect.id },
+      { requireAuth: true }
+    ).then((res) => {
+      if (!active) return;
+      setSignedDirectUrl(res.ok ? res.data?.signedUrl ?? null : null);
+      setSigningVideo(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedDirect]);
 
   const topics = useMemo(() => {
     const set = new Set<string>();
@@ -193,10 +224,18 @@ export const RecordingsPage: React.FC = () => {
       {!loading && selectedDirect && (
         <section className="space-y-4">
           <ProtectedContentGuard>
-            {isDirectVideoFile(selectedDirect.video_url) ? (
+            {signingVideo ? (
+              <div className="flex aspect-video w-full items-center justify-center bg-black text-xs text-tva-muted">
+                Loading protected video…
+              </div>
+            ) : !signedDirectUrl ? (
+              <div className="flex aspect-video w-full items-center justify-center bg-black text-xs text-red-300">
+                Unable to load video stream.
+              </div>
+            ) : selectedDirect.storage_path || isDirectVideoFile(signedDirectUrl) ? (
               <video
                 key={selectedDirect.id}
-                src={selectedDirect.video_url}
+                src={signedDirectUrl}
                 controls
                 controlsList="nodownload"
                 disablePictureInPicture
@@ -207,7 +246,7 @@ export const RecordingsPage: React.FC = () => {
               <div className="aspect-video w-full bg-black">
                 <iframe
                   key={selectedDirect.id}
-                  src={normalizeEmbedUrl(selectedDirect.video_url)}
+                  src={normalizeEmbedUrl(signedDirectUrl)}
                   title={selectedDirect.title}
                   className="h-full w-full"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
