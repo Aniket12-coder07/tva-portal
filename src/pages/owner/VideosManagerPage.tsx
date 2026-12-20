@@ -53,6 +53,64 @@ interface SavedMultipartState {
 }
 
 const MULTIPART_STATE_KEY = 'tva_pending_b2_upload';
+const PARALLEL_UPLOADS = 4;
+const SIGN_BATCH_SIZE = 50;
+
+function uploadChunkWithProgress(
+  url: string,
+  chunk: Blob,
+  onProgress: (loaded: number) => void,
+  signal: AbortSignal
+): Promise<{ status: number; etag: string | null }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url, true);
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(new DOMException('Upload paused', 'AbortError'));
+    };
+    if (signal.aborted) {
+      reject(new DOMException('Upload paused', 'AbortError'));
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable) onProgress(evt.loaded);
+    };
+    xhr.onload = () => {
+      signal.removeEventListener('abort', onAbort);
+      const etag = xhr.getResponseHeader('ETag') ?? xhr.getResponseHeader('etag');
+      resolve({ status: xhr.status, etag });
+    };
+    xhr.onerror = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(new Error('Network error'));
+    };
+    xhr.onabort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(new DOMException('Upload paused', 'AbortError'));
+    };
+    xhr.send(chunk);
+  });
+}
+
+function fmtSpeed(bytesPerSec: number): string {
+  if (!bytesPerSec || !Number.isFinite(bytesPerSec)) return '0 MB/s';
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function fmtEta(seconds: number): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds < 0) return 'calculating…';
+  const s = Math.round(seconds);
+  if (s < 60) return `${s}s left`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${rem}s left`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m left`;
+}
 
 function fmtBytes(bytes: number): string {
   if (!bytes) return '0 MB';
@@ -80,13 +138,15 @@ export const VideosManagerPage: React.FC = () => {
   const [file, setFile] = useState<File | null>(null);
   const [storageMode, setStorageMode] = useState<'b2' | 'supabase'>('b2');
 
-  // Multipart progress & pause/resume
+  // Multipart progress, speed & pause/resume
   const [uploading, setUploading] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [uploadedBytes, setUploadedBytes] = useState(0);
   const [totalBytes, setTotalBytes] = useState(0);
+  const [speedBytesPerSec, setSpeedBytesPerSec] = useState(0);
   const pauseFlagRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const activeStateRef = useRef<SavedMultipartState | null>(null);
 
   // Edit metadata modal
@@ -119,82 +179,199 @@ export const VideosManagerPage: React.FC = () => {
     setTotalBytes(targetFile.size);
     setUploading(true);
     setPaused(false);
+    setSpeedBytesPerSec(0);
     pauseFlagRef.current = false;
     activeStateRef.current = state;
 
-    for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-      if (pauseFlagRef.current) {
-        setPaused(true);
-        setUploading(false);
-        setStatusMsg('Upload paused. Keep this file selected and click Resume to continue.');
-        return;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const pendingNumbers: number[] = [];
+    let alreadyDoneBytes = 0;
+    for (let p = 1; p <= totalParts; p++) {
+      const start = (p - 1) * partSize;
+      const size = Math.min(start + partSize, targetFile.size) - start;
+      if (doneMap.has(p)) {
+        alreadyDoneBytes += size;
+      } else {
+        pendingNumbers.push(p);
       }
+    }
 
-      if (doneMap.has(partNumber)) {
-        const bytesSoFar = Math.min(partNumber * partSize, targetFile.size);
-        setUploadedBytes(bytesSoFar);
-        setProgressPct(Math.round((bytesSoFar / targetFile.size) * 100));
-        continue;
+    const inFlightBytes = new Map<number, number>();
+    let completedBytes = alreadyDoneBytes;
+    const sessionStartMs = Date.now();
+    let lastUiUpdateMs = 0;
+
+    const refreshProgress = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastUiUpdateMs < 200) return;
+      lastUiUpdateMs = now;
+      let activeSum = 0;
+      inFlightBytes.forEach((v) => {
+        activeSum += v;
+      });
+      const totalUploaded = Math.min(completedBytes + activeSum, targetFile.size);
+      setUploadedBytes(totalUploaded);
+      setProgressPct(Math.round((totalUploaded / targetFile.size) * 100));
+      const elapsedSec = (now - sessionStartMs) / 1000;
+      if (elapsedSec > 0.5) {
+        const sessionUploaded = Math.max(0, totalUploaded - alreadyDoneBytes);
+        setSpeedBytesPerSec(sessionUploaded / elapsedSec);
       }
+    };
 
-      const start = (partNumber - 1) * partSize;
-      const end = Math.min(start + partSize, targetFile.size);
-      const chunk = targetFile.slice(start, end);
+    refreshProgress(true);
 
-      const signRes = await callEdgeFunction<{ url?: string }>(
+    // Pre-sign URLs in batches (1 Edge Function call per 50 chunks instead of 1 per chunk!)
+    const urlCache = new Map<number, string>();
+    const ensureUrls = async (fromIdx: number): Promise<boolean> => {
+      const need: number[] = [];
+      for (let i = fromIdx; i < pendingNumbers.length && need.length < SIGN_BATCH_SIZE; i++) {
+        const num = pendingNumbers[i];
+        if (!urlCache.has(num)) need.push(num);
+      }
+      if (need.length === 0) return true;
+
+      const signRes = await callEdgeFunction<{ urls?: Record<string, string> }>(
         'b2-multipart-upload',
         {
-          action: 'sign_part',
+          action: 'sign_parts',
           objectKey: state.objectKey,
           uploadId: state.uploadId,
-          partNumber,
+          partNumbers: need,
         },
         { requireAuth: true }
       );
 
-      if (!signRes.ok || !signRes.data?.url) {
-        setErrorMsg(signRes.error ?? `Failed to sign part ${partNumber}`);
-        setUploading(false);
-        setPaused(true);
-        return;
+      if (signRes.ok && signRes.data?.urls) {
+        Object.entries(signRes.data.urls).forEach(([k, v]) => urlCache.set(Number(k), v));
+        return true;
       }
 
-      // Retry up to 3 times per chunk for transient network hiccups
-      let etag: string | null = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          const putRes = await fetch(signRes.data.url, { method: 'PUT', body: chunk });
-          if (putRes.ok) {
-            etag = putRes.headers.get('ETag') ?? putRes.headers.get('etag');
-            break;
-          }
-        } catch {
-          if (attempt === 3) {
-            setErrorMsg(`Network interrupted at part ${partNumber}/${totalParts}. Click Resume to retry.`);
-            setUploading(false);
-            setPaused(true);
-            return;
-          }
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+      // Fallback to single sign_part for older Edge Function deployments
+      if (need.length > 0) {
+        const single = await callEdgeFunction<{ url?: string }>(
+          'b2-multipart-upload',
+          {
+            action: 'sign_part',
+            objectKey: state.objectKey,
+            uploadId: state.uploadId,
+            partNumber: need[0],
+          },
+          { requireAuth: true }
+        );
+        if (single.ok && single.data?.url) {
+          urlCache.set(need[0], single.data.url);
+          return true;
         }
+        setErrorMsg(single.error ?? signRes.error ?? `Failed to sign part ${need[0]}`);
       }
+      return false;
+    };
 
-      if (!etag) {
-        setErrorMsg(`Missing ETag for part ${partNumber}. Check Backblaze B2 CORS ExposedHeaders includes "ETag".`);
-        setUploading(false);
-        setPaused(true);
-        return;
+    let nextIdx = 0;
+    let fatalError: string | null = null;
+    let signLock: Promise<boolean> = Promise.resolve(true);
+
+    const getSignedUrl = async (partNumber: number, hintIdx: number): Promise<string | null> => {
+      if (urlCache.has(partNumber)) return urlCache.get(partNumber)!;
+      signLock = signLock.then(() => ensureUrls(hintIdx));
+      const ok = await signLock;
+      if (!ok) return null;
+      return urlCache.get(partNumber) ?? null;
+    };
+
+    const worker = async () => {
+      while (!pauseFlagRef.current && !fatalError) {
+        const myIdx = nextIdx++;
+        if (myIdx >= pendingNumbers.length) return;
+        const partNumber = pendingNumbers[myIdx];
+        const start = (partNumber - 1) * partSize;
+        const end = Math.min(start + partSize, targetFile.size);
+        const chunk = targetFile.slice(start, end);
+        const chunkSize = end - start;
+
+        const signedUrl = await getSignedUrl(partNumber, myIdx);
+        if (!signedUrl) {
+          fatalError = fatalError ?? `Failed to sign chunk ${partNumber}.`;
+          controller.abort();
+          return;
+        }
+
+        let etag: string | null = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          if (pauseFlagRef.current || fatalError) return;
+          try {
+            const putRes = await uploadChunkWithProgress(
+              signedUrl,
+              chunk,
+              (loaded) => {
+                inFlightBytes.set(partNumber, loaded);
+                refreshProgress(false);
+              },
+              controller.signal
+            );
+            if (putRes.status >= 200 && putRes.status < 300) {
+              etag = putRes.etag;
+              break;
+            }
+            if (attempt === 3) {
+              fatalError = `Upload rejected (HTTP ${putRes.status}) on chunk ${partNumber}/${totalParts}.`;
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              inFlightBytes.delete(partNumber);
+              return;
+            }
+            if (attempt === 3) {
+              fatalError = `Network interrupted at chunk ${partNumber}/${totalParts}. Click Resume to retry.`;
+            } else {
+              inFlightBytes.set(partNumber, 0);
+              await new Promise((r) => setTimeout(r, 1200 * attempt));
+            }
+          }
+        }
+
+        inFlightBytes.delete(partNumber);
+        if (fatalError || pauseFlagRef.current) return;
+
+        if (!etag) {
+          fatalError = `Missing ETag for chunk ${partNumber}. Check storage CORS ExposeHeaders includes "ETag".`;
+          controller.abort();
+          return;
+        }
+
+        state.completedParts.push({ partNumber, etag });
+        doneMap.set(partNumber, etag);
+        completedBytes += chunkSize;
+        localStorage.setItem(MULTIPART_STATE_KEY, JSON.stringify(state));
+        refreshProgress(true);
       }
+    };
 
-      state.completedParts.push({ partNumber, etag });
-      doneMap.set(partNumber, etag);
-      localStorage.setItem(MULTIPART_STATE_KEY, JSON.stringify(state));
+    const workerCount = Math.min(PARALLEL_UPLOADS, Math.max(1, pendingNumbers.length));
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    abortControllerRef.current = null;
 
-      setUploadedBytes(end);
-      setProgressPct(Math.round((end / targetFile.size) * 100));
+    if (pauseFlagRef.current) {
+      setPaused(true);
+      setUploading(false);
+      setSpeedBytesPerSec(0);
+      setStatusMsg('Upload paused. Keep this file selected and click Resume to continue.');
+      return;
     }
 
-    // Complete multipart upload
+    if (fatalError) {
+      setErrorMsg(fatalError);
+      setPaused(true);
+      setUploading(false);
+      setSpeedBytesPerSec(0);
+      return;
+    }
+
+    // Complete multipart upload (sorted by partNumber)
+    const sortedParts = [...state.completedParts].sort((a, b) => a.partNumber - b.partNumber);
     const compRes = await callEdgeFunction<{ status?: string }>(
       'b2-multipart-upload',
       {
@@ -205,14 +382,15 @@ export const VideosManagerPage: React.FC = () => {
         description: state.description,
         objectKey: state.objectKey,
         uploadId: state.uploadId,
-        parts: state.completedParts,
+        parts: sortedParts,
       },
       { requireAuth: true }
     );
 
     if (!compRes.ok) {
-      setErrorMsg(compRes.error ?? 'Failed to finalize Backblaze B2 upload.');
+      setErrorMsg(compRes.error ?? 'Failed to finalize cloud video upload.');
       setUploading(false);
+      setSpeedBytesPerSec(0);
       return;
     }
 
@@ -220,10 +398,11 @@ export const VideosManagerPage: React.FC = () => {
     activeStateRef.current = null;
     setUploading(false);
     setPaused(false);
+    setSpeedBytesPerSec(0);
     setStatusMsg(
       compRes.data?.status === 'processing'
         ? 'Upload complete! FFmpeg HLS processing (480p/720p/1080p + thumbnail) queued.'
-        : 'Upload complete! Video is ready for Bunny CDN streaming.'
+        : 'Upload complete! Video is ready for streaming inside the portal.'
     );
     setTitle('');
     setDescription('');
@@ -520,6 +699,7 @@ export const VideosManagerPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   pauseFlagRef.current = true;
+                  abortControllerRef.current?.abort();
                 }}
                 className="inline-flex items-center gap-1 rounded-xl border border-tva-border px-3 py-2 font-semibold"
               >
@@ -557,6 +737,11 @@ export const VideosManagerPage: React.FC = () => {
             </div>
             <p className="text-[11px] text-tva-muted">
               {progressPct}% · {fmtBytes(uploadedBytes)} / {fmtBytes(totalBytes)}
+              {uploading && speedBytesPerSec > 0
+                ? ` · ${fmtSpeed(speedBytesPerSec)} · ${fmtEta((totalBytes - uploadedBytes) / speedBytesPerSec)}`
+                : uploading
+                ? ' · starting 4× parallel upload…'
+                : ''}
             </p>
           </div>
         )}

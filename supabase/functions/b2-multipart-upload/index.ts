@@ -6,7 +6,7 @@ import {
   signedB2Request,
 } from '../_shared/b2AndBunny.ts';
 
-const PART_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB parts (supports up to 100 GB w/ 10,000 parts)
+const PART_SIZE_BYTES = 32 * 1024 * 1024; // 32 MB parts (supports up to ~320 GB w/ 10,000 parts, much higher throughput)
 
 async function notifyFailedUpload(title: string, errorText: string) {
   const resendKey = Deno.env.get('RESEND_API_KEY');
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     }
 
     const body = (await req.json()) as {
-      action?: 'init' | 'sign_part' | 'complete' | 'abort' | 'mark_failed';
+      action?: 'init' | 'sign_part' | 'sign_parts' | 'complete' | 'abort' | 'mark_failed';
       batchId?: string;
       videoId?: string;
       title?: string;
@@ -69,6 +69,7 @@ Deno.serve(async (req) => {
       uploadId?: string;
       objectKey?: string;
       partNumber?: number;
+      partNumbers?: number[];
       parts?: Array<{ partNumber: number; etag: string }>;
       errorMessage?: string;
     };
@@ -136,6 +137,26 @@ Deno.serve(async (req) => {
         objectKey,
         partSizeBytes: PART_SIZE_BYTES,
       });
+    }
+
+    if (body.action === 'sign_parts') {
+      if (!body.objectKey || !body.uploadId || !Array.isArray(body.partNumbers) || body.partNumbers.length === 0) {
+        return jsonResponse({ error: 'objectKey, uploadId, and partNumbers[] are required.' }, 400);
+      }
+      const capped = body.partNumbers.slice(0, 100);
+      const urls: Record<string, string> = {};
+      await Promise.all(
+        capped.map(async (num) => {
+          urls[String(num)] = await createB2PresignedUrl(
+            cfg,
+            'PUT',
+            body.objectKey!,
+            { partNumber: String(num), uploadId: body.uploadId! },
+            7200
+          );
+        })
+      );
+      return jsonResponse({ ok: true, urls });
     }
 
     if (body.action === 'sign_part') {
