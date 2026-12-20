@@ -422,7 +422,7 @@ export const VideosManagerPage: React.FC = () => {
 
     if (storageMode === 'supabase') {
       if (file.size > 50 * 1024 * 1024) {
-        setErrorMsg('Supabase Storage free tier caps files at 50 MB. Switch to Backblaze B2 for 5–7 GB+ uploads.');
+        setErrorMsg('Supabase Storage free tier caps files at 50 MB. Switch to Private Cloud Storage (IDrive e2) for 5–7 GB+ uploads.');
         return;
       }
       setUploading(true);
@@ -482,7 +482,15 @@ export const VideosManagerPage: React.FC = () => {
       return;
     }
 
-    // Backblaze B2 Multipart Resumable Upload (supports 5-7 GB+)
+    // Private Cloud Storage (IDrive e2 / S3) Multipart Resumable Upload (supports 5-7 GB+ / TB-scale)
+    setUploading(true);
+    setPaused(false);
+    setTotalBytes(file.size);
+    setUploadedBytes(0);
+    setProgressPct(0);
+    setSpeedBytesPerSec(0);
+    setStatusMsg('Connecting to IDrive e2 (Singapore)…');
+
     const initRes = await callEdgeFunction<{
       videoId?: string;
       uploadId?: string;
@@ -509,7 +517,9 @@ export const VideosManagerPage: React.FC = () => {
     );
 
     if (!initRes.ok || !initRes.data?.videoId || !initRes.data.uploadId || !initRes.data.objectKey) {
-      setErrorMsg(initRes.error ?? 'Could not initialize Backblaze B2 upload.');
+      setErrorMsg(initRes.error ?? 'Could not initialize IDrive e2 upload.');
+      setStatusMsg(null);
+      setUploading(false);
       return;
     }
 
@@ -517,7 +527,7 @@ export const VideosManagerPage: React.FC = () => {
       videoId: initRes.data.videoId,
       uploadId: initRes.data.uploadId,
       objectKey: initRes.data.objectKey,
-      partSizeBytes: initRes.data.partSizeBytes ?? 10 * 1024 * 1024,
+      partSizeBytes: initRes.data.partSizeBytes ?? 32 * 1024 * 1024,
       fileName: file.name,
       fileSize: file.size,
       batchId,
