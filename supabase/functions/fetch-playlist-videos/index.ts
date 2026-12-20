@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
 
     const { data: student } = await admin
       .from('students')
-      .select('batch_id, status, suspended_until, batches(youtube_playlist_url)')
+      .select('batch_id, status, suspended_until, batches:batches!students_batch_id_fkey(youtube_playlist_url)')
       .eq('user_id', user.id)
       .maybeSingle();
 

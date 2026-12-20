@@ -51,7 +51,9 @@ export const CandidateEntryPage: React.FC = () => {
   const [verifiedBatch, setVerifiedBatch] = useState<{ batchId: string; batchName: string } | null>(
     () => {
       try {
-        const raw = sessionStorage.getItem(PENDING_BATCH_STORAGE_KEY);
+        const raw =
+          localStorage.getItem(PENDING_BATCH_STORAGE_KEY) ??
+          sessionStorage.getItem(PENDING_BATCH_STORAGE_KEY);
         return raw ? (JSON.parse(raw) as { batchId: string; batchName: string }) : null;
       } catch {
         return null;
@@ -108,6 +110,7 @@ export const CandidateEntryPage: React.FC = () => {
     const batchInfo = { batchId: res.data.batchId, batchName: res.data.batchName };
     setVerifiedBatch(batchInfo);
     try {
+      localStorage.setItem(PENDING_BATCH_STORAGE_KEY, JSON.stringify(batchInfo));
       sessionStorage.setItem(PENDING_BATCH_STORAGE_KEY, JSON.stringify(batchInfo));
     } catch {
       // ignore
@@ -125,10 +128,13 @@ export const CandidateEntryPage: React.FC = () => {
     if (!supabase) return;
     setCodeError(null);
     setAuthNotice(null);
+    const redirectUrl = verifiedBatch
+      ? `${window.location.origin}/candidate?batch=${encodeURIComponent(verifiedBatch.batchId)}`
+      : `${window.location.origin}/candidate`;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/candidate`,
+        redirectTo: redirectUrl,
       },
     });
     if (error) {
@@ -145,11 +151,14 @@ export const CandidateEntryPage: React.FC = () => {
 
     const normalizedEmail = emailInput.trim().toLowerCase();
     if (authMode === 'email_signup') {
+      const redirectUrl = verifiedBatch
+        ? `${window.location.origin}/candidate?batch=${encodeURIComponent(verifiedBatch.batchId)}`
+        : `${window.location.origin}/candidate`;
       const { data, error } = await supabase.auth.signUp({
         email: normalizedEmail,
         password: passwordInput,
         options: {
-          emailRedirectTo: `${window.location.origin}/candidate`,
+          emailRedirectTo: redirectUrl,
           data: { full_name: fullNameInput.trim() || normalizedEmail.split('@')[0] },
         },
       });
@@ -390,6 +399,21 @@ export const CandidateEntryPage: React.FC = () => {
                 <div className="mx-auto mt-2.5 h-0.5 w-14 bg-tva-accent" aria-hidden="true" />
               </div>
 
+              {user && !student && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tva-accent/40 bg-tva-panel px-3.5 py-2.5 text-xs">
+                  <span className="truncate text-tva-text">
+                    Signed in as <strong>{user.email}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    className="shrink-0 font-semibold text-tva-accent underline"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              )}
+
               {(codeError || enrollError) && (
                 <div
                   role="alert"
@@ -571,6 +595,7 @@ export const CandidateEntryPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setVerifiedBatch(null);
+                      localStorage.removeItem(PENDING_BATCH_STORAGE_KEY);
                       sessionStorage.removeItem(PENDING_BATCH_STORAGE_KEY);
                     }}
                     className="text-xs text-tva-muted underline hover:text-tva-text"

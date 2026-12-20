@@ -18,12 +18,16 @@ Deno.serve(async (req) => {
 
     const body = (await req.json().catch(() => ({}))) as { batchId?: string };
 
-    // Check if student record already exists
-    const { data: existing } = await admin
+    // Check if student record already exists (disambiguate FK because student_batches also links students <-> batches)
+    const { data: existing, error: existingErr } = await admin
       .from('students')
-      .select('*, batches(id, name, require_approval)')
+      .select('*, batches:batches!students_batch_id_fkey(id, name, require_approval)')
       .eq('user_id', user.id)
       .maybeSingle();
+
+    if (existingErr) {
+      return jsonResponse({ error: `Failed to load student profile: ${existingErr.message}` }, 500);
+    }
 
     if (existing) {
       await admin
@@ -74,7 +78,7 @@ Deno.serve(async (req) => {
         status: initialStatus,
         last_login_at: new Date().toISOString(),
       })
-      .select('*, batches(id, name, require_approval)')
+      .select('*, batches:batches!students_batch_id_fkey(id, name, require_approval)')
       .single();
 
     if (insertErr) {

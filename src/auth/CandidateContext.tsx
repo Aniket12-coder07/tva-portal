@@ -79,7 +79,17 @@ export const CandidateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         let batchId = explicitBatchId;
         if (!batchId) {
           try {
-            const raw = sessionStorage.getItem(PENDING_BATCH_STORAGE_KEY);
+            const urlBatch = new URLSearchParams(window.location.search).get('batch');
+            if (urlBatch) batchId = urlBatch;
+          } catch {
+            // ignore
+          }
+        }
+        if (!batchId) {
+          try {
+            const raw =
+              localStorage.getItem(PENDING_BATCH_STORAGE_KEY) ??
+              sessionStorage.getItem(PENDING_BATCH_STORAGE_KEY);
             if (raw) {
               const parsed = JSON.parse(raw) as { batchId?: string };
               batchId = parsed.batchId;
@@ -106,7 +116,13 @@ export const CandidateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
 
         try {
+          localStorage.removeItem(PENDING_BATCH_STORAGE_KEY);
           sessionStorage.removeItem(PENDING_BATCH_STORAGE_KEY);
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('batch')) {
+            url.searchParams.delete('batch');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          }
         } catch {
           // ignore
         }

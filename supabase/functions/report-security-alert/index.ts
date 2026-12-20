@@ -27,7 +27,7 @@ Deno.serve(async (req) => {
 
     const { data: student } = await admin
       .from('students')
-      .select('name, email, batches(name)')
+      .select('name, email, batches:batches!students_batch_id_fkey(name)')
       .eq('user_id', user.id)
       .maybeSingle();
 

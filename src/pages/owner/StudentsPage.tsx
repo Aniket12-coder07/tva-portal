@@ -75,7 +75,7 @@ export const StudentsPage: React.FC = () => {
     const [studRes, locRes, batchRes, devRes] = await Promise.all([
       supabase
         .from('students')
-        .select('user_id, student_code, email, name, batch_id, status, ban_reason, suspended_until, last_login_at, batches(name)')
+        .select('user_id, student_code, email, name, batch_id, status, ban_reason, suspended_until, last_login_at, batches:batches!students_batch_id_fkey(name)')
         .order('created_at', { ascending: false }),
       supabase
         .from('student_locations')
