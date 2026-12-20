@@ -1,5 +1,10 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { getAdminClient, requireUser } from '../_shared/supabaseAdmin.ts';
+import {
+  createB2PresignedUrl,
+  getB2Config,
+  signBunnyCdnUrl,
+} from '../_shared/b2AndBunny.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -36,23 +41,83 @@ Deno.serve(async (req) => {
 
     const { data: video } = await admin
       .from('batch_videos')
-      .select('batch_id, storage_path')
+      .select(
+        'batch_id, storage_path, video_url, b2_object_key, hls_manifest_key, storage_provider, is_published, upload_status, publish_at'
+      )
       .eq('id', videoId)
       .maybeSingle();
 
-    if (!video || video.batch_id !== student.batch_id || !video.storage_path) {
+    if (!video) {
       return jsonResponse({ error: 'Video not found.' }, 404);
     }
 
-    const { data: signed, error: signErr } = await admin.storage
-      .from('videos')
-      .createSignedUrl(video.storage_path, 3600);
-
-    if (signErr || !signed?.signedUrl) {
-      return jsonResponse({ error: signErr?.message ?? 'Unable to sign video URL.' }, 500);
+    // Verify batch ownership (primary batch OR multi-batch enrollment)
+    let hasAccess = video.batch_id === student.batch_id;
+    if (!hasAccess) {
+      const { data: sb } = await admin
+        .from('student_batches')
+        .select('batch_id')
+        .eq('student_id', user.id)
+        .eq('batch_id', video.batch_id)
+        .maybeSingle();
+      hasAccess = Boolean(sb);
     }
 
-    return jsonResponse({ signedUrl: signed.signedUrl });
+    if (!hasAccess) {
+      return jsonResponse({ error: 'Forbidden: Video belongs to another batch.' }, 403);
+    }
+
+    if (
+      !video.is_published ||
+      video.upload_status !== 'ready' ||
+      (video.publish_at && new Date(video.publish_at) > new Date())
+    ) {
+      return jsonResponse({ error: 'Video is not available yet.' }, 403);
+    }
+
+    // 1. Backblaze B2 + Bunny CDN (HLS preferred, raw MP4 fallback)
+    if (video.storage_provider === 'backblaze_bunny') {
+      if (video.hls_manifest_key) {
+        const dirPrefix = video.hls_manifest_key.split('/').slice(0, -1).join('/') + '/';
+        const bunnyHls = await signBunnyCdnUrl(video.hls_manifest_key, 3600, dirPrefix);
+        if (bunnyHls) {
+          return jsonResponse({ signedUrl: bunnyHls, isHls: true });
+        }
+      }
+
+      if (video.b2_object_key) {
+        const bunnyMp4 = await signBunnyCdnUrl(video.b2_object_key, 3600);
+        if (bunnyMp4) {
+          return jsonResponse({ signedUrl: bunnyMp4, isHls: false });
+        }
+        const cfg = getB2Config();
+        if (cfg) {
+          const b2Signed = await createB2PresignedUrl(cfg, 'GET', video.b2_object_key, {}, 3600);
+          return jsonResponse({ signedUrl: b2Signed, isHls: false });
+        }
+      }
+      return jsonResponse({ error: 'Video storage keys are not configured.' }, 503);
+    }
+
+    // 2. Supabase private storage video
+    if (video.storage_path) {
+      const { data: signed, error: signErr } = await admin.storage
+        .from('videos')
+        .createSignedUrl(video.storage_path, 3600);
+
+      if (signErr || !signed?.signedUrl) {
+        return jsonResponse({ error: signErr?.message ?? 'Unable to sign video URL.' }, 500);
+      }
+
+      return jsonResponse({ signedUrl: signed.signedUrl, isHls: false });
+    }
+
+    // 3. External fallback URL
+    if (video.video_url) {
+      return jsonResponse({ signedUrl: video.video_url, isHls: /\.m3u8(\?|$)/i.test(video.video_url) });
+    }
+
+    return jsonResponse({ error: 'Video source missing.' }, 404);
   } catch {
     return jsonResponse({ error: 'Bad request.' }, 400);
   }

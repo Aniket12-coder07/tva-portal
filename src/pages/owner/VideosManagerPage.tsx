@@ -1,0 +1,699 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Edit3,
+  Film,
+  Pause,
+  Play,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { supabase } from '../../lib/supabase';
+import { callEdgeFunction } from '../../lib/edgeFunctions';
+import { useAuth } from '../../auth/AuthContext';
+
+interface BatchOption {
+  id: string;
+  name: string;
+}
+
+interface VideoRow {
+  id: string;
+  batch_id: string;
+  title: string;
+  description: string | null;
+  subject: string | null;
+  topic: string | null;
+  date_label: string | null;
+  storage_provider: string;
+  file_size_bytes: number;
+  upload_status: 'uploading' | 'processing' | 'ready' | 'failed';
+  processing_error: string | null;
+  available_qualities: string[];
+  is_published: boolean;
+  publish_at: string | null;
+  storage_path: string | null;
+  b2_object_key: string | null;
+  created_at: string;
+  batches?: { name: string } | null;
+}
+
+interface SavedMultipartState {
+  videoId: string;
+  uploadId: string;
+  objectKey: string;
+  partSizeBytes: number;
+  fileName: string;
+  fileSize: number;
+  batchId: string;
+  title: string;
+  description: string;
+  completedParts: Array<{ partNumber: number; etag: string }>;
+}
+
+const MULTIPART_STATE_KEY = 'tva_pending_b2_upload';
+
+function fmtBytes(bytes: number): string {
+  if (!bytes) return '0 MB';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const VideosManagerPage: React.FC = () => {
+  const { user } = useAuth();
+  const [batches, setBatches] = useState<BatchOption[]>([]);
+  const [videos, setVideos] = useState<VideoRow[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Upload Form
+  const [batchId, setBatchId] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [subject, setSubject] = useState('SSB Complete');
+  const [topic, setTopic] = useState('');
+  const [dateLabel, setDateLabel] = useState('');
+  const [publishAt, setPublishAt] = useState('');
+  const [isPublished, setIsPublished] = useState(true);
+  const [file, setFile] = useState<File | null>(null);
+  const [storageMode, setStorageMode] = useState<'b2' | 'supabase'>('b2');
+
+  // Multipart progress & pause/resume
+  const [uploading, setUploading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [uploadedBytes, setUploadedBytes] = useState(0);
+  const [totalBytes, setTotalBytes] = useState(0);
+  const pauseFlagRef = useRef(false);
+  const activeStateRef = useRef<SavedMultipartState | null>(null);
+
+  // Edit metadata modal
+  const [editing, setEditing] = useState<VideoRow | null>(null);
+
+  const loadAll = useCallback(async () => {
+    if (!supabase) return;
+    const [bRes, vRes] = await Promise.all([
+      supabase.from('batches').select('id, name').order('name'),
+      supabase
+        .from('batch_videos')
+        .select('*, batches(name)')
+        .order('created_at', { ascending: false }),
+    ]);
+    const bList = (bRes.data ?? []) as BatchOption[];
+    setBatches(bList);
+    if (bList.length > 0 && !batchId) setBatchId(bList[0].id);
+    setVideos((vRes.data ?? []) as unknown as VideoRow[]);
+  }, [batchId]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const runB2Parts = async (targetFile: File, state: SavedMultipartState) => {
+    const partSize = state.partSizeBytes;
+    const totalParts = Math.ceil(targetFile.size / partSize);
+    const doneMap = new Map(state.completedParts.map((p) => [p.partNumber, p.etag]));
+
+    setTotalBytes(targetFile.size);
+    setUploading(true);
+    setPaused(false);
+    pauseFlagRef.current = false;
+    activeStateRef.current = state;
+
+    for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+      if (pauseFlagRef.current) {
+        setPaused(true);
+        setUploading(false);
+        setStatusMsg('Upload paused. Keep this file selected and click Resume to continue.');
+        return;
+      }
+
+      if (doneMap.has(partNumber)) {
+        const bytesSoFar = Math.min(partNumber * partSize, targetFile.size);
+        setUploadedBytes(bytesSoFar);
+        setProgressPct(Math.round((bytesSoFar / targetFile.size) * 100));
+        continue;
+      }
+
+      const start = (partNumber - 1) * partSize;
+      const end = Math.min(start + partSize, targetFile.size);
+      const chunk = targetFile.slice(start, end);
+
+      const signRes = await callEdgeFunction<{ url?: string }>(
+        'b2-multipart-upload',
+        {
+          action: 'sign_part',
+          objectKey: state.objectKey,
+          uploadId: state.uploadId,
+          partNumber,
+        },
+        { requireAuth: true }
+      );
+
+      if (!signRes.ok || !signRes.data?.url) {
+        setErrorMsg(signRes.error ?? `Failed to sign part ${partNumber}`);
+        setUploading(false);
+        setPaused(true);
+        return;
+      }
+
+      // Retry up to 3 times per chunk for transient network hiccups
+      let etag: string | null = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const putRes = await fetch(signRes.data.url, { method: 'PUT', body: chunk });
+          if (putRes.ok) {
+            etag = putRes.headers.get('ETag') ?? putRes.headers.get('etag');
+            break;
+          }
+        } catch {
+          if (attempt === 3) {
+            setErrorMsg(`Network interrupted at part ${partNumber}/${totalParts}. Click Resume to retry.`);
+            setUploading(false);
+            setPaused(true);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1500 * attempt));
+        }
+      }
+
+      if (!etag) {
+        setErrorMsg(`Missing ETag for part ${partNumber}. Check Backblaze B2 CORS ExposedHeaders includes "ETag".`);
+        setUploading(false);
+        setPaused(true);
+        return;
+      }
+
+      state.completedParts.push({ partNumber, etag });
+      doneMap.set(partNumber, etag);
+      localStorage.setItem(MULTIPART_STATE_KEY, JSON.stringify(state));
+
+      setUploadedBytes(end);
+      setProgressPct(Math.round((end / targetFile.size) * 100));
+    }
+
+    // Complete multipart upload
+    const compRes = await callEdgeFunction<{ status?: string }>(
+      'b2-multipart-upload',
+      {
+        action: 'complete',
+        videoId: state.videoId,
+        batchId: state.batchId,
+        title: state.title,
+        description: state.description,
+        objectKey: state.objectKey,
+        uploadId: state.uploadId,
+        parts: state.completedParts,
+      },
+      { requireAuth: true }
+    );
+
+    if (!compRes.ok) {
+      setErrorMsg(compRes.error ?? 'Failed to finalize Backblaze B2 upload.');
+      setUploading(false);
+      return;
+    }
+
+    localStorage.removeItem(MULTIPART_STATE_KEY);
+    activeStateRef.current = null;
+    setUploading(false);
+    setPaused(false);
+    setStatusMsg(
+      compRes.data?.status === 'processing'
+        ? 'Upload complete! FFmpeg HLS processing (480p/720p/1080p + thumbnail) queued.'
+        : 'Upload complete! Video is ready for Bunny CDN streaming.'
+    );
+    setTitle('');
+    setDescription('');
+    setTopic('');
+    setDateLabel('');
+    setPublishAt('');
+    setFile(null);
+    setProgressPct(0);
+    await loadAll();
+  };
+
+  const handleStartUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase || !file || !batchId || !title.trim()) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    if (storageMode === 'supabase') {
+      if (file.size > 50 * 1024 * 1024) {
+        setErrorMsg('Supabase Storage free tier caps files at 50 MB. Switch to Backblaze B2 for 5–7 GB+ uploads.');
+        return;
+      }
+      setUploading(true);
+      setProgressPct(25);
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? 'mp4';
+      const storagePath = `${batchId}/${crypto.randomUUID()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('videos')
+        .upload(storagePath, file, { contentType: file.type || 'video/mp4' });
+      if (upErr) {
+        setErrorMsg(upErr.message);
+        setUploading(false);
+        return;
+      }
+      setProgressPct(85);
+      const { data, error: dbErr } = await supabase
+        .from('batch_videos')
+        .insert({
+          batch_id: batchId,
+          title: title.trim(),
+          description: description.trim() || null,
+          subject: subject.trim() || null,
+          topic: topic.trim() || null,
+          date_label: dateLabel.trim() || null,
+          storage_path: storagePath,
+          storage_provider: 'supabase',
+          file_size_bytes: file.size,
+          upload_status: 'ready',
+          is_published: isPublished,
+          publish_at: publishAt ? new Date(publishAt).toISOString() : null,
+          uploaded_by: user?.id ?? null,
+        })
+        .select()
+        .single();
+      if (dbErr) {
+        await supabase.storage.from('videos').remove([storagePath]);
+        setErrorMsg(dbErr.message);
+        setUploading(false);
+        return;
+      }
+      await supabase.from('notifications').insert({
+        title: `New Lecture: ${data.title}`,
+        body: description.trim() || 'A new class recording is ready.',
+        category: 'video',
+        batch_id: batchId,
+        link_path: '/candidate/recordings',
+        created_by: user?.id ?? null,
+      });
+      setProgressPct(100);
+      setUploading(false);
+      setStatusMsg('Uploaded to private Supabase Storage and ready to stream!');
+      setTitle('');
+      setDescription('');
+      setTopic('');
+      setFile(null);
+      await loadAll();
+      return;
+    }
+
+    // Backblaze B2 Multipart Resumable Upload (supports 5-7 GB+)
+    const initRes = await callEdgeFunction<{
+      videoId?: string;
+      uploadId?: string;
+      objectKey?: string;
+      partSizeBytes?: number;
+      notConfigured?: boolean;
+    }>(
+      'b2-multipart-upload',
+      {
+        action: 'init',
+        batchId,
+        title: title.trim(),
+        description: description.trim(),
+        subject: subject.trim(),
+        topic: topic.trim(),
+        dateLabel: dateLabel.trim(),
+        fileName: file.name,
+        contentType: file.type || 'video/mp4',
+        fileSizeBytes: file.size,
+        isPublished,
+        publishAt: publishAt ? new Date(publishAt).toISOString() : null,
+      },
+      { requireAuth: true }
+    );
+
+    if (!initRes.ok || !initRes.data?.videoId || !initRes.data.uploadId || !initRes.data.objectKey) {
+      setErrorMsg(initRes.error ?? 'Could not initialize Backblaze B2 upload.');
+      return;
+    }
+
+    const state: SavedMultipartState = {
+      videoId: initRes.data.videoId,
+      uploadId: initRes.data.uploadId,
+      objectKey: initRes.data.objectKey,
+      partSizeBytes: initRes.data.partSizeBytes ?? 10 * 1024 * 1024,
+      fileName: file.name,
+      fileSize: file.size,
+      batchId,
+      title: title.trim(),
+      description: description.trim(),
+      completedParts: [],
+    };
+    localStorage.setItem(MULTIPART_STATE_KEY, JSON.stringify(state));
+    await runB2Parts(file, state);
+  };
+
+  const handleResume = async () => {
+    setErrorMsg(null);
+    const saved = activeStateRef.current ?? (() => {
+      try {
+        const raw = localStorage.getItem(MULTIPART_STATE_KEY);
+        return raw ? (JSON.parse(raw) as SavedMultipartState) : null;
+      } catch {
+        return null;
+      }
+    })();
+
+    if (!saved || !file || file.size !== saved.fileSize) {
+      setErrorMsg('Please re-select the exact same video file to resume.');
+      return;
+    }
+    await runB2Parts(file, saved);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase || !editing) return;
+    await supabase
+      .from('batch_videos')
+      .update({
+        title: editing.title.trim(),
+        description: editing.description?.trim() || null,
+        subject: editing.subject?.trim() || null,
+        topic: editing.topic?.trim() || null,
+        is_published: editing.is_published,
+        publish_at: editing.publish_at || null,
+      })
+      .eq('id', editing.id);
+    setEditing(null);
+    await loadAll();
+  };
+
+  const handleDelete = async (v: VideoRow) => {
+    if (!supabase || !window.confirm(`Delete lecture "${v.title}"?`)) return;
+    if (v.storage_path) {
+      await supabase.storage.from('videos').remove([v.storage_path]);
+    }
+    await supabase.from('batch_videos').delete().eq('id', v.id);
+    await loadAll();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="tva-label text-tva-accent">Backblaze B2 + Bunny CDN · Multipart Uploader</p>
+        <h1 className="mt-1 font-display text-2xl font-bold uppercase tracking-wide sm:text-3xl">
+          Video Lecture Manager
+        </h1>
+        <div className="mt-2 h-0.5 w-16 bg-tva-accent" aria-hidden="true" />
+      </div>
+
+      {errorMsg && (
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-950/30 p-3.5 text-xs text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {statusMsg && (
+        <div role="status" className="rounded-xl border border-tva-accent/40 bg-tva-panel p-3.5 text-xs text-tva-accent">
+          {statusMsg}
+        </div>
+      )}
+
+      <form onSubmit={handleStartUpload} className="tva-glass space-y-4 rounded-2xl p-5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold">
+            <Upload className="h-4 w-4 text-tva-accent" aria-hidden="true" />
+            <span>Upload Lecture Video</span>
+          </h2>
+
+          <select
+            value={storageMode}
+            onChange={(e) => setStorageMode(e.target.value as 'b2' | 'supabase')}
+            aria-label="Storage target"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
+          >
+            <option value="b2">Backblaze B2 + Bunny CDN (5–7 GB+ Multipart)</option>
+            <option value="supabase">Supabase Private Storage (Max 50 MB)</option>
+          </select>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <select
+            required
+            value={batchId}
+            onChange={(e) => setBatchId(e.target.value)}
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          >
+            {batches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Lecture title"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          />
+          <input
+            type="text"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="Subject (e.g. Psychology, GTO)"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          />
+          <input
+            type="text"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="Topic (e.g. PPDT, WAT, SRT)"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          />
+          <input
+            type="text"
+            value={dateLabel}
+            onChange={(e) => setDateLabel(e.target.value)}
+            placeholder="Date label (optional)"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          />
+          <input
+            type="datetime-local"
+            value={publishAt}
+            onChange={(e) => setPublishAt(e.target.value)}
+            title="Optional scheduled publish time"
+            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+          />
+        </div>
+
+        <textarea
+          rows={2}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Lecture description (optional)"
+          className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4">
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,video/x-matroska"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="text-tva-muted"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={isPublished}
+                onChange={(e) => setIsPublished(e.target.checked)}
+                className="h-4 w-4 accent-tva-accent"
+              />
+              <span>Publish immediately</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {uploading && storageMode === 'b2' && (
+              <button
+                type="button"
+                onClick={() => {
+                  pauseFlagRef.current = true;
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-tva-border px-3 py-2 font-semibold"
+              >
+                <Pause className="h-3.5 w-3.5" />
+                <span>Pause</span>
+              </button>
+            )}
+            {paused && (
+              <button
+                type="button"
+                onClick={handleResume}
+                className="inline-flex items-center gap-1 rounded-xl border border-tva-accent px-3 py-2 font-semibold text-tva-accent"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Resume / Retry</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={uploading || !file}
+              className="rounded-xl bg-tva-accent px-5 py-2 font-semibold text-tva-accent-contrast disabled:opacity-50"
+            >
+              {uploading ? `Uploading ${progressPct}%` : 'Start Upload'}
+            </button>
+          </div>
+        </div>
+
+        {(uploading || paused || progressPct > 0) && (
+          <div className="space-y-1">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-tva-panel">
+              <div
+                className="h-full bg-tva-accent transition-all"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-tva-muted">
+              {progressPct}% · {fmtBytes(uploadedBytes)} / {fmtBytes(totalBytes)}
+            </p>
+          </div>
+        )}
+      </form>
+
+      {/* Video List */}
+      <div className="flex items-center justify-between">
+        <h2 className="tva-label flex items-center gap-1.5 text-tva-accent">
+          <Film className="h-3.5 w-3.5" />
+          All Lectures ({videos.length})
+        </h2>
+        <button
+          type="button"
+          onClick={loadAll}
+          className="inline-flex items-center gap-1 text-xs text-tva-accent hover:underline"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Refresh Status
+        </button>
+      </div>
+
+      <div className="space-y-2.5">
+        {videos.map((v) => (
+          <div
+            key={v.id}
+            className="tva-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-xs"
+          >
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-semibold text-tva-text">{v.title}</p>
+                <span className="rounded-full border border-tva-border px-2 py-0.5 text-[10px] uppercase text-tva-accent">
+                  {v.batches?.name ?? 'Batch'}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    v.upload_status === 'ready'
+                      ? 'bg-emerald-950/60 text-emerald-300'
+                      : v.upload_status === 'failed'
+                      ? 'bg-red-950/60 text-red-300'
+                      : 'bg-amber-950/60 text-amber-300'
+                  }`}
+                >
+                  {v.upload_status}
+                </span>
+              </div>
+              <p className="text-[11px] text-tva-muted">
+                {v.storage_provider} · {fmtBytes(v.file_size_bytes)}
+                {v.available_qualities?.length ? ` · ${v.available_qualities.join('/')}` : ''}
+                {!v.is_published ? ' · Hidden' : ''}
+              </p>
+              {v.processing_error && (
+                <p className="text-[11px] text-red-300">Error: {v.processing_error}</p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(v)}
+                className="rounded-lg border border-tva-border p-1.5 hover:border-tva-accent"
+                aria-label="Edit video"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(v)}
+                className="rounded-lg border border-red-400/40 p-1.5 text-red-300 hover:bg-red-950/40"
+                aria-label="Delete video"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Edit Video Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form onSubmit={handleSaveEdit} className="tva-glass w-full max-w-md space-y-3 rounded-2xl p-6 text-xs">
+            <h2 className="font-display text-lg font-bold">Edit Lecture</h2>
+            <input
+              type="text"
+              required
+              value={editing.title}
+              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+              className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+            />
+            <input
+              type="text"
+              value={editing.subject ?? ''}
+              onChange={(e) => setEditing({ ...editing, subject: e.target.value })}
+              placeholder="Subject"
+              className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+            />
+            <input
+              type="text"
+              value={editing.topic ?? ''}
+              onChange={(e) => setEditing({ ...editing, topic: e.target.value })}
+              placeholder="Topic"
+              className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+            />
+            <textarea
+              rows={3}
+              value={editing.description ?? ''}
+              onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+              placeholder="Description"
+              className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-tva-text"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={editing.is_published}
+                onChange={(e) => setEditing({ ...editing, is_published: e.target.checked })}
+                className="h-4 w-4 accent-tva-accent"
+              />
+              <span>Published</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-xl border border-tva-border px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-tva-accent px-4 py-2 font-semibold text-tva-accent-contrast"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

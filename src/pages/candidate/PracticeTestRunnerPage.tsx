@@ -10,11 +10,13 @@ interface TestMeta {
   title: string;
   topic: string;
   duration_minutes: number;
+  is_timed: boolean;
 }
 
 interface QuestionRow {
   id: string;
   question_text: string;
+  image_path: string | null;
   option_a: string;
   option_b: string;
   option_c: string;
@@ -39,6 +41,7 @@ export const PracticeTestRunnerPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [test, setTest] = useState<TestMeta | null>(null);
   const [questions, setQuestions] = useState<QuestionRow[]>([]);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [startedAt] = useState<string>(() => new Date().toISOString());
@@ -59,7 +62,7 @@ export const PracticeTestRunnerPage: React.FC = () => {
       const [tRes, qRes] = await Promise.all([
         supabase
           .from('practice_tests')
-          .select('id, title, topic, duration_minutes')
+          .select('id, title, topic, duration_minutes, is_timed')
           .eq('id', id)
           .maybeSingle(),
         supabase
@@ -70,11 +73,30 @@ export const PracticeTestRunnerPage: React.FC = () => {
       ]);
 
       const meta = (tRes.data as TestMeta | null) ?? null;
+      const qList = (qRes.data ?? []) as QuestionRow[];
       setTest(meta);
-      setQuestions((qRes.data ?? []) as QuestionRow[]);
-      if (meta) {
+      setQuestions(qList);
+      if (meta && meta.is_timed) {
         setSecondsLeft(meta.duration_minutes * 60);
       }
+
+      // Fetch signed URLs for image-based MCQ questions
+      const urls: Record<string, string> = {};
+      await Promise.all(
+        qList
+          .filter((q) => q.image_path)
+          .map(async (q) => {
+            const res = await callEdgeFunction<{ signedUrl?: string }>(
+              'get-signed-material-url',
+              { kind: 'question_image', id: q.id },
+              { requireAuth: true }
+            );
+            if (res.ok && res.data?.signedUrl) {
+              urls[q.id] = res.data.signedUrl;
+            }
+          })
+      );
+      setImageUrls(urls);
       setLoading(false);
     };
     load();
@@ -108,16 +130,15 @@ export const PracticeTestRunnerPage: React.FC = () => {
     setSubmitting(false);
   }, [test, submitting, result, answers, startedAt]);
 
-  // Countdown timer
   useEffect(() => {
-    if (secondsLeft === null || result) return;
+    if (secondsLeft === null || result || !test?.is_timed) return;
     if (secondsLeft <= 0) {
       handleSubmit();
       return;
     }
     const timer = setTimeout(() => setSecondsLeft((s) => (s !== null ? s - 1 : null)), 1000);
     return () => clearTimeout(timer);
-  }, [secondsLeft, result, handleSubmit]);
+  }, [secondsLeft, result, test?.is_timed, handleSubmit]);
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -148,7 +169,7 @@ export const PracticeTestRunnerPage: React.FC = () => {
           <span>Back to Practice Tests</span>
         </Link>
 
-        {!result && secondsLeft !== null && (
+        {!result && test.is_timed && secondsLeft !== null && (
           <div
             role="timer"
             aria-live="polite"
@@ -161,7 +182,9 @@ export const PracticeTestRunnerPage: React.FC = () => {
       </div>
 
       <div>
-        <p className="tva-label text-tva-accent">{test.topic}</p>
+        <p className="tva-label text-tva-accent">
+          {test.topic} · {test.is_timed ? 'Timed' : 'Untimed'}
+        </p>
         <h1 className="mt-1 font-display text-2xl font-bold uppercase">{test.title}</h1>
       </div>
 
@@ -171,7 +194,6 @@ export const PracticeTestRunnerPage: React.FC = () => {
         </div>
       )}
 
-      {/* Results & Explanations */}
       {result ? (
         <ProtectedContentGuard>
           <div className="space-y-4 p-4">
@@ -197,6 +219,14 @@ export const PracticeTestRunnerPage: React.FC = () => {
                     <XCircle className="h-4 w-4 shrink-0 text-red-400" aria-label="Incorrect" />
                   )}
                 </div>
+
+                {imageUrls[q.id] && (
+                  <img
+                    src={imageUrls[q.id]}
+                    alt={`Question ${idx + 1}`}
+                    className="max-h-64 rounded-xl object-contain"
+                  />
+                )}
 
                 <div className="grid gap-1.5 sm:grid-cols-2">
                   {(['A', 'B', 'C', 'D'] as const).map((opt) => {
@@ -244,6 +274,13 @@ export const PracticeTestRunnerPage: React.FC = () => {
                 <legend className="px-1 font-semibold text-tva-text">
                   Q{idx + 1}. {q.question_text}
                 </legend>
+                {imageUrls[q.id] && (
+                  <img
+                    src={imageUrls[q.id]}
+                    alt={`Question ${idx + 1}`}
+                    className="max-h-64 rounded-xl object-contain"
+                  />
+                )}
                 <div className="grid gap-2 sm:grid-cols-2">
                   {(['A', 'B', 'C', 'D'] as const).map((opt) => {
                     const text =

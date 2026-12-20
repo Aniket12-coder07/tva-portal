@@ -4,12 +4,15 @@ import {
   Award,
   ClipboardCheck,
   FileText,
+  Film,
   Layers,
   LayoutDashboard,
   ListChecks,
   LogOut,
   MessageSquareQuote,
+  Newspaper,
   ScrollText,
+  Settings,
   Shield,
   Trash2,
   Users,
@@ -27,7 +30,8 @@ export const OwnerPortalLayout: React.FC = () => {
   };
 
   const isOwner = staff?.role === 'owner';
-  const canReview = isOwner || Boolean(staff?.can_review_submissions);
+  const isMentor = staff?.role === 'mentor';
+  const canReview = isOwner || isMentor || Boolean(staff?.can_review_submissions);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
@@ -51,7 +55,7 @@ export const OwnerPortalLayout: React.FC = () => {
                 TVA Command
               </p>
               <p className="tva-label text-tva-accent">
-                {staff?.role === 'owner' ? 'Owner' : 'Uploader'} · {staff?.email}
+                {staff?.role === 'owner' ? 'Owner' : staff?.role === 'mentor' ? 'Mentor' : 'Uploader'} · {staff?.email}
               </p>
             </div>
           </Link>
@@ -82,6 +86,11 @@ export const OwnerPortalLayout: React.FC = () => {
             <span>{isOwner ? 'Content & Schedule' : 'Materials & Notices'}</span>
           </NavLink>
 
+          <NavLink to="/owner/current-affairs" className={navLinkClass}>
+            <Newspaper className="h-4 w-4" aria-hidden="true" />
+            <span>Current Affairs</span>
+          </NavLink>
+
           <NavLink to="/owner/practice" className={navLinkClass}>
             <ListChecks className="h-4 w-4" aria-hidden="true" />
             <span>Practice Tests</span>
@@ -96,6 +105,10 @@ export const OwnerPortalLayout: React.FC = () => {
 
           {isOwner && (
             <>
+              <NavLink to="/owner/videos" className={navLinkClass}>
+                <Film className="h-4 w-4" aria-hidden="true" />
+                <span>Video Manager</span>
+              </NavLink>
               <NavLink to="/owner/batches" className={navLinkClass}>
                 <Layers className="h-4 w-4" aria-hidden="true" />
                 <span>Batches &amp; Codes</span>
@@ -114,7 +127,7 @@ export const OwnerPortalLayout: React.FC = () => {
               </NavLink>
               <NavLink to="/owner/uploaders" className={navLinkClass}>
                 <Shield className="h-4 w-4" aria-hidden="true" />
-                <span>Uploader Accounts</span>
+                <span>Mentors &amp; Uploaders</span>
               </NavLink>
               <NavLink to="/owner/deletions" className={navLinkClass}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -123,6 +136,10 @@ export const OwnerPortalLayout: React.FC = () => {
               <NavLink to="/owner/audit" className={navLinkClass}>
                 <ScrollText className="h-4 w-4" aria-hidden="true" />
                 <span>Audit Log</span>
+              </NavLink>
+              <NavLink to="/owner/settings" className={navLinkClass}>
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                <span>Owner Settings</span>
               </NavLink>
             </>
           )}

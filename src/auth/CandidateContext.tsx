@@ -6,8 +6,11 @@ import { TvaMode, TvaTheme, useTheme } from '../theme/ThemeContext';
 
 export interface StudentProfile {
   user_id: string;
+  student_code?: string | null;
   email: string;
   name: string;
+  phone?: string | null;
+  bio?: string | null;
   batch_id: string;
   status: 'active' | 'pending' | 'banned' | 'suspended';
   ban_reason: string | null;

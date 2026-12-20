@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Ban, CheckCircle2, Clock, MapPin, Search, ShieldCheck } from 'lucide-react';
+import { Ban, CheckCircle2, Clock, Laptop, LogOut, MapPin, Search, ShieldCheck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { callEdgeFunction } from '../../lib/edgeFunctions';
 
 interface StudentRow {
   user_id: string;
+  student_code: string | null;
   email: string;
   name: string;
   batch_id: string;
@@ -15,6 +16,14 @@ interface StudentRow {
   suspended_until: string | null;
   last_login_at: string | null;
   batches?: { name: string } | null;
+}
+
+interface DeviceRow {
+  id: string;
+  user_id: string;
+  device_label: string;
+  last_seen_at: string;
+  is_revoked: boolean;
 }
 
 interface LocationRow {
@@ -35,6 +44,8 @@ interface BatchOption {
 export const StudentsPage: React.FC = () => {
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [locations, setLocations] = useState<Map<string, LocationRow>>(new Map());
+  const [devicesByUser, setDevicesByUser] = useState<Map<string, DeviceRow[]>>(new Map());
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [batches, setBatches] = useState<BatchOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -61,17 +72,29 @@ export const StudentsPage: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
 
-    const [studRes, locRes, batchRes] = await Promise.all([
+    const [studRes, locRes, batchRes, devRes] = await Promise.all([
       supabase
         .from('students')
-        .select('user_id, email, name, batch_id, status, ban_reason, suspended_until, last_login_at, batches(name)')
+        .select('user_id, student_code, email, name, batch_id, status, ban_reason, suspended_until, last_login_at, batches(name)')
         .order('created_at', { ascending: false }),
       supabase
         .from('student_locations')
         .select('id, student_id, lat_rounded, lng_rounded, city, state, recorded_at')
         .order('recorded_at', { ascending: false }),
       supabase.from('batches').select('id, name').order('name'),
+      supabase
+        .from('user_devices')
+        .select('id, user_id, device_label, last_seen_at, is_revoked')
+        .order('last_seen_at', { ascending: false }),
     ]);
+
+    const devMap = new Map<string, DeviceRow[]>();
+    ((devRes.data ?? []) as DeviceRow[]).forEach((d) => {
+      const list = devMap.get(d.user_id) ?? [];
+      list.push(d);
+      devMap.set(d.user_id, list);
+    });
+    setDevicesByUser(devMap);
 
     if (studRes.error) {
       setErrorMsg(studRes.error.message);
@@ -133,7 +156,8 @@ export const StudentsPage: React.FC = () => {
       if (
         q &&
         !s.name.toLowerCase().includes(q) &&
-        !s.email.toLowerCase().includes(q)
+        !s.email.toLowerCase().includes(q) &&
+        !(s.student_code ?? '').toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -199,6 +223,58 @@ export const StudentsPage: React.FC = () => {
     );
     if (!res.ok) {
       setErrorMsg(res.error ?? 'Action failed.');
+    } else {
+      await loadData();
+    }
+    setBusyId(null);
+  };
+
+  const handleReassignBatch = async (student: StudentRow, newBatchId: string) => {
+    if (!supabase || newBatchId === student.batch_id) return;
+    setErrorMsg(null);
+    setBusyId(student.user_id);
+    const { error } = await supabase
+      .from('students')
+      .update({ batch_id: newBatchId })
+      .eq('user_id', student.user_id);
+    if (error) {
+      setErrorMsg(error.message);
+      setBusyId(null);
+      return;
+    }
+    await supabase
+      .from('student_batches')
+      .upsert({ student_id: student.user_id, batch_id: newBatchId });
+    await loadData();
+    setBusyId(null);
+  };
+
+  const handleRevokeDevice = async (userId: string, deviceRowId: string) => {
+    setErrorMsg(null);
+    setBusyId(userId);
+    const res = await callEdgeFunction(
+      'manage-devices',
+      { action: 'revoke', targetDeviceRowId: deviceRowId },
+      { requireAuth: true }
+    );
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Failed to revoke device.');
+    } else {
+      await loadData();
+    }
+    setBusyId(null);
+  };
+
+  const handleRevokeAllDevices = async (userId: string) => {
+    setErrorMsg(null);
+    setBusyId(userId);
+    const res = await callEdgeFunction(
+      'manage-devices',
+      { action: 'revoke', revokeAllForUserId: userId },
+      { requireAuth: true }
+    );
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Failed to revoke all sessions.');
     } else {
       await loadData();
     }
@@ -328,93 +404,178 @@ export const StudentsPage: React.FC = () => {
               : 'No login location';
             const busy = busyId === s.user_id;
 
+            const userDevices = devicesByUser.get(s.user_id) ?? [];
+            const activeDevices = userDevices.filter((d) => !d.is_revoked);
+            const isExpanded = expandedUserId === s.user_id;
+
             return (
               <div
                 key={s.user_id}
-                className="tva-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"
+                className="tva-glass space-y-3 rounded-2xl p-4"
               >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold text-tva-text">{s.name}</p>
-                    <span className="rounded-full border border-tva-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-tva-accent">
-                      {s.batches?.name ?? 'Batch'}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        s.status === 'active'
-                          ? 'bg-emerald-950/60 text-emerald-300'
-                          : s.status === 'pending'
-                          ? 'bg-amber-950/60 text-amber-300'
-                          : 'bg-red-950/60 text-red-300'
-                      }`}
-                    >
-                      {s.status}
-                    </span>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold text-tva-text">{s.name}</p>
+                      {s.student_code && (
+                        <span className="rounded-md bg-tva-panel px-2 py-0.5 font-mono text-[10px] text-tva-muted">
+                          {s.student_code}
+                        </span>
+                      )}
+                      <span className="rounded-full border border-tva-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-tva-accent">
+                        {s.batches?.name ?? 'Batch'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                          s.status === 'active'
+                            ? 'bg-emerald-950/60 text-emerald-300'
+                            : s.status === 'pending'
+                            ? 'bg-amber-950/60 text-amber-300'
+                            : 'bg-red-950/60 text-red-300'
+                        }`}
+                      >
+                        {s.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-tva-muted">{s.email}</p>
+                    <p className="text-[11px] text-tva-muted">
+                      Last login:{' '}
+                      {s.last_login_at ? new Date(s.last_login_at).toLocaleString() : 'Never'} ·
+                      Location: {locLabel} · Active devices: {activeDevices.length}
+                    </p>
+                    {s.ban_reason && (
+                      <p className="text-[11px] text-red-300">Note: {s.ban_reason}</p>
+                    )}
                   </div>
-                  <p className="text-xs text-tva-muted">{s.email}</p>
-                  <p className="text-[11px] text-tva-muted">
-                    Last login:{' '}
-                    {s.last_login_at ? new Date(s.last_login_at).toLocaleString() : 'Never'} ·
-                    Location: {locLabel}
-                  </p>
-                  {s.ban_reason && (
-                    <p className="text-[11px] text-red-300">Note: {s.ban_reason}</p>
-                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Reassign batch for ${s.name}`}
+                      value={s.batch_id}
+                      disabled={busy}
+                      onChange={(e) => handleReassignBatch(s, e.target.value)}
+                      className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
+                    >
+                      {batches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedUserId(isExpanded ? null : s.user_id)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-tva-border px-2.5 py-1.5 text-xs text-tva-text hover:border-tva-accent"
+                    >
+                      <Laptop className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
+                      <span>Devices ({activeDevices.length})</span>
+                    </button>
+                    {s.status === 'pending' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleQuickAction(s, 'approve')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-tva-accent px-3 py-1.5 text-xs font-semibold text-tva-accent-contrast"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Approve</span>
+                      </button>
+                    )}
+                    {(s.status === 'banned' || s.status === 'suspended') && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleQuickAction(s, 'unban')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-tva-accent px-3 py-1.5 text-xs font-semibold text-tva-accent-contrast"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Restore Active</span>
+                      </button>
+                    )}
+                    {s.status !== 'suspended' && s.status !== 'banned' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setActionTarget({ student: s, mode: 'suspend' });
+                          setReasonInput('');
+                          setSuspendDate('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-tva-border px-3 py-1.5 text-xs font-medium text-tva-text hover:border-tva-accent"
+                      >
+                        <Clock className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
+                        <span>Suspend</span>
+                      </button>
+                    )}
+                    {s.status !== 'banned' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setActionTarget({ student: s, mode: 'ban' });
+                          setReasonInput('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-red-400/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-950/40"
+                      >
+                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Ban</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {s.status === 'pending' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleQuickAction(s, 'approve')}
-                      className="inline-flex items-center gap-1 rounded-xl bg-tva-accent px-3 py-1.5 text-xs font-semibold text-tva-accent-contrast"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Approve</span>
-                    </button>
-                  )}
-                  {(s.status === 'banned' || s.status === 'suspended') && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleQuickAction(s, 'unban')}
-                      className="inline-flex items-center gap-1 rounded-xl bg-tva-accent px-3 py-1.5 text-xs font-semibold text-tva-accent-contrast"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Restore Active</span>
-                    </button>
-                  )}
-                  {s.status !== 'suspended' && s.status !== 'banned' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setActionTarget({ student: s, mode: 'suspend' });
-                        setReasonInput('');
-                        setSuspendDate('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-tva-border px-3 py-1.5 text-xs font-medium text-tva-text hover:border-tva-accent"
-                    >
-                      <Clock className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
-                      <span>Suspend</span>
-                    </button>
-                  )}
-                  {s.status !== 'banned' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setActionTarget({ student: s, mode: 'ban' });
-                        setReasonInput('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-red-400/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-950/40"
-                    >
-                      <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Ban</span>
-                    </button>
-                  )}
-                </div>
+                {isExpanded && (
+                  <div className="space-y-2 border-t border-tva-border/60 pt-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="tva-label text-tva-accent">Registered Devices &amp; Sessions</p>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRevokeAllDevices(s.user_id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-950/40"
+                      >
+                        <LogOut className="h-3 w-3" aria-hidden="true" />
+                        <span>Revoke All Sessions</span>
+                      </button>
+                    </div>
+                    {userDevices.length === 0 ? (
+                      <p className="text-[11px] text-tva-muted">No devices recorded yet.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {userDevices.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tva-border bg-tva-panel/60 px-3 py-2"
+                          >
+                            <div>
+                              <p className="font-medium text-tva-text">
+                                {d.device_label}{' '}
+                                {d.is_revoked && (
+                                  <span className="ml-1 rounded bg-red-950/60 px-1.5 py-0.5 text-[10px] text-red-300">
+                                    Revoked
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] text-tva-muted">
+                                Last seen: {new Date(d.last_seen_at).toLocaleString()}
+                              </p>
+                            </div>
+                            {!d.is_revoked && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleRevokeDevice(s.user_id, d.id)}
+                                className="rounded-lg border border-red-400/40 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-950/40"
+                              >
+                                Revoke Device
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

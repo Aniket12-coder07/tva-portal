@@ -19,7 +19,8 @@ export const WatermarkOverlay: React.FC = () => {
 
   if (!student) return null;
 
-  const label = `${student.name} · ${student.email} · ${timestamp}`;
+  const idPart = student.student_code ? ` · ${student.student_code}` : '';
+  const label = `${student.name}${idPart} · ${student.email} · ${timestamp}`;
 
   return (
     <div
@@ -27,7 +28,7 @@ export const WatermarkOverlay: React.FC = () => {
       className="pointer-events-none absolute inset-0 z-30 overflow-hidden select-none"
     >
       <div
-        className="grid h-[140%] w-[140%] -translate-x-[15%] -translate-y-[15%] -rotate-24 grid-cols-2 gap-10 transition-transform duration-1000 sm:grid-cols-3"
+        className="grid h-[140%] w-[140%] -translate-x-[15%] -translate-y-[15%] grid-cols-2 gap-10 transition-transform duration-1000 sm:grid-cols-3"
         style={{
           transform: `translate(${offset.x - 40}px, ${offset.y - 30}px) rotate(-22deg)`,
         }}
@@ -35,7 +36,7 @@ export const WatermarkOverlay: React.FC = () => {
         {Array.from({ length: 15 }).map((_, idx) => (
           <div
             key={idx}
-            className="flex items-center justify-center whitespace-nowrap text-[11px] font-semibold tracking-wider text-tva-text/20"
+            className="flex items-center justify-center whitespace-nowrap text-[11px] font-semibold tracking-wider text-tva-text/25"
           >
             {label}
           </div>

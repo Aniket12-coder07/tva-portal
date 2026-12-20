@@ -1,82 +1,71 @@
 # Trisha Victory Academy — Portal Guide
 
 > **Tagline:** Prepare With Purpose  
-> Private, students-only SSB preparation portal and Owner Command Center.
+> Private, students-only SSB preparation portal with **Backblaze B2 + Bunny CDN HLS streaming**, **Supabase Auth/RLS/Edge Functions**, **Mentor & Uploader roles**, and **Owner Command Center**.
+
+For full production deployment (Backblaze B2, Bunny CDN, FFmpeg server, Edge Function secrets, backups, monitoring, and 1,000-student / 7 GB test checklist), see **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)**.
 
 ---
 
 ## Owner Quick-Start Guide (Plain Language)
 
-Sign in at **`/owner`** using your Owner email and password.
+Sign in at **`/owner`** using your Owner email and password (or click **Forgot password?** to reset via email).
 
-### 1. Add a Batch & Access Code
-1. Open **Batches & Codes** in the left menu.
-2. Enter the **Batch Name** (e.g. `Lakshya 16`) and the **Unlisted YouTube Playlist URL**.
-3. Tick **Require owner approval for new students** if you want to approve each student manually before they can enter (default is off).
-4. Click **Create Batch**.
-5. On the batch card, click **Generate / Rotate Code**. Copy the code immediately and share it with your batch students — it is shown **once** and stored only as a cryptographic hash.
-6. You can click **Switch Off Code** anytime to stop new enrollments for that batch, or **Delete** to remove an empty batch.
+### 1. Update Owner Credentials & Security Settings
+1. Open **Owner Settings** in the left menu (`/owner/settings`).
+2. Change your **Owner Login Email** (e.g. `academytrishavictory@gmail.com`) and set a strong password.
+3. Configure **Max Concurrent Devices Per Student** (default `2`) and **Owner Alert Email** for security and failed-upload alerts.
 
-### 2. Add Study Material & Announcements
-1. Open **Content & Schedule** (Owner) or **Materials & Notices** (Uploader).
-2. **Study Material (PDF):** Enter a title, choose a topic (`OIR`, `PPDT`, `TAT/WAT/SRT/SDT`, `GTO`, `Interview`, `Current Affairs`), select a PDF (up to 50 MB), and click **Upload PDF**.
-3. **Announcements:** Enter a title, choose **All Batches** or a specific batch, write your message, and click **Post Announcement**.
-4. **Class Schedule (Owner only):** Choose a batch, enter the class title, date/time, and Google Meet link, then click **Add Scheduled Class**.
+### 2. Upload Lectures (5–7 GB+ Direct Upload via Backblaze B2 + Bunny CDN)
+1. Open **Video Manager** (`/owner/videos`).
+2. Choose the target **Batch**, enter title, description, subject, topic, and optional publish schedule.
+3. Select a large video file (5–7 GB+ supported). It uploads in **resumable 10 MB multipart chunks** straight to private Backblaze B2 storage, with progress bar and **Pause / Resume / Retry** support.
+   - Files under 50 MB can also fall back to private Supabase Storage.
+4. Once uploaded, the optional FFmpeg server converts it to adaptive **HLS (480p / 720p / optional 1080p)** with automatic thumbnail generation and delivers it through signed Bunny CDN links directly inside the portal.
+5. Students never leave the website and never see YouTube or Google Drive links. Playback includes resume position, speed controls, fullscreen, Next/Previous lecture navigation, and a moving watermark with student code (`TVA-XXXX`), name, email, and live timestamp.
 
-### 3. Post & Review Assignments
-1. Open **Assignments** in the left menu.
-2. Fill in the title, topic, batch (or All Batches), due date, instructions, and optional worksheet PDF, then click **Post Assignment**.
-3. Set **Submission File Retention** (default `90` days) to control how many days after review student files are automatically deleted (scores and feedback remain).
-4. Click **Review Submissions** on any assignment to see student uploads, open their files without restrictions, enter a score and feedback text (plus optional feedback PDF), and click **Mark as Reviewed**.
+### 3. Add a Batch & Access Code
+1. Open **Batches & Codes** (`/owner/batches`).
+2. Create a batch (rename inline anytime), optionally require owner approval, and click **Generate / Rotate Code** (shown **once**; stored as a hash).
+3. Switch off a code anytime or delete an empty batch.
 
-### 4. Approve, Ban, or Suspend a Student
-1. Open **Students & Map** in the left menu.
-2. Search by name/email or filter by batch and status.
-3. Click **Approve** on pending students, **Suspend** (pick an end date and reason), **Ban** (with reason), or **Restore Active**.
-4. Banning or suspending a student signs them out immediately and blocks all data access on the server.
-5. The map shows approximate (~1 km rounded) login locations only.
+### 4. Add Study Material, Announcements & Class Schedule
+1. Open **Content & Schedule** (Owner) or **Materials & Notices** (Mentor/Uploader).
+2. Upload **PDF, Word (`.doc`/`.docx`), PPT (`.ppt`/`.pptx`), or Images (`.jpg`/`.png`/`.webp`)** up to 50 MB.
+3. Set **Subject**, target **Batch** (Owner), optional **Schedule Visibility** (`publish_at`), and toggle **Allow students to download** per file (default: view-only).
+4. Posting materials or announcements automatically notifies students via the **Notification Bell**.
+5. **Owner only:** Add live class schedules with Google Meet links.
 
-### 5. Edit Results Wall & Feedback Cards
-1. Open **Results Wall** to add recommended candidates (photo, name, entry, board). You **must** tick **Consent confirmed** before you can publish an entry to the Start Screen.
-2. Open **Feedback Cards** to add, reorder, or publish student quotes.
-3. Both Results and Feedback automatically update the public Start Screen.
+### 5. Publish Daily Current Affairs & Defence News
+1. Open **Current Affairs** (`/owner/current-affairs`).
+2. Post **Daily Current Affairs**, **Defence News**, or **Exam Updates** for all batches or a specific batch. Students are automatically notified.
 
-### 6. Add or Remove an Uploader
-1. Open **Uploader Accounts** in the left menu.
-2. Enter the uploader's email and a temporary password (at least 8 characters).
-3. Tick **Allow reviewing assignment submissions** only if you want that uploader to grade assignments (by default it is off).
-4. Click **Create Uploader**. Uploaders can never see Students, Locations, Batches, Results, Feedback, Deletion Requests, or the Audit Log.
-
-### 7. Create Practice Tests (Manual or CSV)
-1. Open **Practice Tests** in the left menu.
-2. Add questions one by one with options A–D, the correct option, and an explanation — or click **Import CSV** using columns:
+### 6. Create Practice Tests (Timed / Untimed + Image MCQs + CSV)
+1. Open **Practice Tests** (`/owner/practice`).
+2. Choose **All Batches** or a specific batch, toggle **Timed** vs **Untimed**, optionally attach an **image** to any MCQ (stored in private `question-images` bucket), or import via CSV:
    `question,option_a,option_b,option_c,option_d,correct_option,explanation`
-3. Click **Publish Practice Test**.
+3. Use **Edit Questions** anytime to update existing tests.
+
+### 7. Manage Students, Devices & Locations
+1. Open **Students & Map** (`/owner/students`).
+2. Search by name, email, or student code (`TVA-XXXX`), filter by batch or status.
+3. Approve, suspend, ban, restore, or **reassign a student's batch**.
+4. Expand **Devices** on any student to view active logins and click **Revoke Device** or **Revoke All Sessions** if suspicious account sharing occurs.
+5. View approximate (~1 km rounded) login locations on the map.
+
+### 8. Manage Mentors & Uploaders
+1. Open **Mentors & Uploaders** (`/owner/uploaders`).
+2. Create **Mentor** accounts (auto-review permissions, assignable to specific batches) or **Uploader** accounts (optional review toggle).
+3. Neither Mentors nor Uploaders can access Students, Locations, Batches, Results, Feedback, Video Manager, Deletion Requests, Audit Log, or Owner Settings.
+
+### 9. Post & Review Assignments, Results Wall & Feedback Cards
+- **Assignments:** Post worksheets, review student uploads without restrictions, score & attach feedback, and set retention days.
+- **Results Wall / Feedback Cards:** Publish consented entries to automatically update the public Start Screen.
 
 ---
 
-## Deploying to Vercel (Free Tier)
+## Deploying to Vercel & Cloud Infrastructure
 
-### 1. Push Code to GitHub
-Make sure `.env` is **not** committed (`.gitignore` already excludes `.env`). Push your repository to GitHub.
-
-### 2. Create Vercel Project
-1. Go to [vercel.com](https://vercel.com) → **Add New → Project** → import your GitHub repo.
-2. **Framework Preset:** `Vite` (Build command: `npm run build`, Output directory: `dist`).
-3. Add **Environment Variables** in Vercel Project Settings:
-   - `VITE_SUPABASE_URL` = `https://wbtbnjaofljgvuovxgbi.supabase.co`
-   - `VITE_SUPABASE_ANON_KEY` = your Supabase `anon` / `sb_publishable_` key
-4. Click **Deploy**. (`vercel.json` is already configured so all `/candidate/*` and `/owner/*` routes work on refresh.)
-
-### 3. Update Supabase Redirect URLs for Google Sign-In
-1. Open **Supabase Dashboard → Authentication → URL Configuration**.
-2. Set **Site URL** to your live Vercel URL (e.g. `https://tva-portal.vercel.app`).
-3. Under **Redirect URLs**, add:
-   - `https://tva-portal.vercel.app/candidate`
-   - `https://tva-portal.vercel.app/**`
-4. Click **Save**.
-
-### 4. Connect a Custom Domain (Optional)
-1. In **Vercel → Project Settings → Domains**, add your domain (e.g. `portal.trishavictoryacademy.com`).
-2. Add the **A** / **CNAME** DNS records shown by Vercel at your domain registrar.
-3. Once SSL is active, update **Site URL** and **Redirect URLs** in **Supabase → Authentication → URL Configuration** to match your custom domain.
+1. Push code to GitHub (never commit `.env` or secret tokens).
+2. Import the repository in **Vercel** with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+3. Follow **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)** to finish Supabase migration, Edge Function deployment, Backblaze B2, Bunny CDN, Resend SMTP, and FFmpeg server setup.

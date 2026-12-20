@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
-export type StaffRole = 'owner' | 'uploader';
+export type StaffRole = 'owner' | 'uploader' | 'mentor';
 
 export interface StaffProfile {
   user_id: string;

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { callEdgeFunction } from '../../lib/edgeFunctions';
+import { getDeviceLabel, getOrCreateDeviceId } from '../../lib/deviceId';
 import { useAuth } from '../../auth/AuthContext';
 import { useCandidate } from '../../auth/CandidateContext';
 import { ThemeSwitcher } from '../../components/ThemeSwitcher';
@@ -41,6 +42,12 @@ export const CandidateEntryPage: React.FC = () => {
   const [codeInput, setCodeInput] = useState('');
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<'google' | 'email_login' | 'email_signup'>('google');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [fullNameInput, setFullNameInput] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [verifiedBatch, setVerifiedBatch] = useState<{ batchId: string; batchName: string } | null>(
     () => {
       try {
@@ -117,6 +124,7 @@ export const CandidateEntryPage: React.FC = () => {
   const handleGoogleSignIn = async () => {
     if (!supabase) return;
     setCodeError(null);
+    setAuthNotice(null);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -126,6 +134,39 @@ export const CandidateEntryPage: React.FC = () => {
     if (error) {
       setCodeError(error.message);
     }
+  };
+
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setCodeError(null);
+    setAuthNotice(null);
+    setAuthBusy(true);
+
+    const normalizedEmail = emailInput.trim().toLowerCase();
+    if (authMode === 'email_signup') {
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password: passwordInput,
+        options: {
+          emailRedirectTo: `${window.location.origin}/candidate`,
+          data: { full_name: fullNameInput.trim() || normalizedEmail.split('@')[0] },
+        },
+      });
+      if (error) {
+        setCodeError(error.message);
+      } else if (!data.session) {
+        setAuthNotice('Verification email sent! Please confirm your email, then sign in.');
+        setAuthMode('email_login');
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: passwordInput,
+      });
+      if (error) setCodeError(error.message);
+    }
+    setAuthBusy(false);
   };
 
   const handleRequestLocation = () => {
@@ -168,6 +209,22 @@ export const CandidateEntryPage: React.FC = () => {
             .from('students')
             .update({ consent_at: new Date().toISOString() })
             .eq('user_id', student.user_id);
+        }
+
+        // Register device for concurrent-device monitoring
+        const devRes = await callEdgeFunction<{ revoked?: boolean; limitReached?: boolean }>(
+          'manage-devices',
+          {
+            action: 'register',
+            deviceId: getOrCreateDeviceId(),
+            deviceLabel: getDeviceLabel(),
+          },
+          { requireAuth: true }
+        );
+        if (!devRes.ok && (devRes.data?.revoked || devRes.data?.limitReached)) {
+          setLocError(devRes.error ?? 'Device access restricted.');
+          setSavingLocation(false);
+          return;
         }
 
         setSavingLocation(false);
@@ -342,6 +399,15 @@ export const CandidateEntryPage: React.FC = () => {
                 </div>
               )}
 
+              {authNotice && (
+                <div
+                  role="status"
+                  className="mb-4 rounded-xl border border-tva-accent/40 bg-tva-panel px-3.5 py-2.5 text-xs text-tva-accent"
+                >
+                  {authNotice}
+                </div>
+              )}
+
               {!verifiedBatch ? (
                 <>
                   <form onSubmit={handleVerifyCode} className="space-y-4">
@@ -370,15 +436,54 @@ export const CandidateEntryPage: React.FC = () => {
                   </form>
 
                   {!user && (
-                    <div className="mt-5 border-t border-tva-border/60 pt-4 text-center">
-                      <p className="text-xs text-tva-muted">Already enrolled on an earlier visit?</p>
+                    <div className="mt-5 space-y-2.5 border-t border-tva-border/60 pt-4 text-center">
+                      <p className="text-xs text-tva-muted">Already enrolled?</p>
                       <button
                         type="button"
                         onClick={handleGoogleSignIn}
-                        className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-tva-border bg-tva-panel px-4 py-2.5 text-xs font-semibold text-tva-text hover:border-tva-accent"
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-tva-border bg-tva-panel px-4 py-2.5 text-xs font-semibold text-tva-text hover:border-tva-accent"
                       >
                         <span>Returning Student? Sign in with Google</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode(authMode === 'email_login' ? 'google' : 'email_login')}
+                        className="text-xs text-tva-accent hover:underline"
+                      >
+                        {authMode === 'email_login' ? 'Hide email login' : 'Sign in with Email & Password'}
+                      </button>
+                      {authMode === 'email_login' && (
+                        <form onSubmit={handleEmailAuth} className="space-y-2.5 pt-1 text-left">
+                          <input
+                            type="email"
+                            required
+                            value={emailInput}
+                            onChange={(e) => setEmailInput(e.target.value)}
+                            placeholder="Student email"
+                            className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-xs text-tva-text"
+                          />
+                          <input
+                            type="password"
+                            required
+                            value={passwordInput}
+                            onChange={(e) => setPasswordInput(e.target.value)}
+                            placeholder="Password"
+                            className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-xs text-tva-text"
+                          />
+                          <div className="flex items-center justify-between">
+                            <Link to="/reset-password" className="text-[11px] text-tva-accent hover:underline">
+                              Forgot password?
+                            </Link>
+                            <button
+                              type="submit"
+                              disabled={authBusy}
+                              className="rounded-xl bg-tva-accent px-4 py-1.5 text-xs font-semibold text-tva-accent-contrast"
+                            >
+                              {authBusy ? 'Signing in…' : 'Sign In'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
                   )}
                 </>
@@ -400,6 +505,67 @@ export const CandidateEntryPage: React.FC = () => {
                   >
                     Continue with Google Sign-In
                   </button>
+
+                  <div className="flex items-center justify-center gap-3 text-xs text-tva-muted">
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode(authMode === 'email_signup' ? 'google' : 'email_signup')}
+                      className="underline hover:text-tva-accent"
+                    >
+                      Register with Email
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode(authMode === 'email_login' ? 'google' : 'email_login')}
+                      className="underline hover:text-tva-accent"
+                    >
+                      Login with Email
+                    </button>
+                  </div>
+
+                  {(authMode === 'email_signup' || authMode === 'email_login') && (
+                    <form onSubmit={handleEmailAuth} className="space-y-2.5 rounded-2xl border border-tva-border bg-tva-panel/60 p-4 text-left">
+                      {authMode === 'email_signup' && (
+                        <input
+                          type="text"
+                          required
+                          value={fullNameInput}
+                          onChange={(e) => setFullNameInput(e.target.value)}
+                          placeholder="Full name"
+                          className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-xs text-tva-text"
+                        />
+                      )}
+                      <input
+                        type="email"
+                        required
+                        value={emailInput}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        placeholder="Email address"
+                        className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-xs text-tva-text"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        placeholder="Password (min 8 chars)"
+                        className="w-full rounded-xl border border-tva-border bg-tva-panel px-3 py-2 text-xs text-tva-text"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authBusy}
+                        className="w-full rounded-xl bg-tva-accent py-2 text-xs font-semibold text-tva-accent-contrast"
+                      >
+                        {authBusy
+                          ? 'Please wait…'
+                          : authMode === 'email_signup'
+                          ? 'Create Account & Verify Email'
+                          : 'Sign In'}
+                      </button>
+                    </form>
+                  )}
 
                   <button
                     type="button"

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Film, KeyRound, Plus, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, Film, KeyRound, Pencil, Plus, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../auth/AuthContext';
 
@@ -115,7 +115,7 @@ export const BatchesAndCodesPage: React.FC = () => {
 
   const handleUpdateBatch = async (
     batch: BatchRow,
-    updates: Partial<Pick<BatchRow, 'youtube_playlist_url' | 'require_approval'>>
+    updates: Partial<Pick<BatchRow, 'name' | 'youtube_playlist_url' | 'require_approval'>>
   ) => {
     if (!supabase) return;
     setErrorMsg(null);
@@ -434,7 +434,7 @@ interface BatchItemCardProps {
   busy: boolean;
   onUpdate: (
     batch: BatchRow,
-    updates: Partial<Pick<BatchRow, 'youtube_playlist_url' | 'require_approval'>>
+    updates: Partial<Pick<BatchRow, 'name' | 'youtube_playlist_url' | 'require_approval'>>
   ) => Promise<void>;
   onManageCode: (batch: BatchRow, action: 'set' | 'disable') => Promise<void>;
   onDelete: (batch: BatchRow) => Promise<void>;
@@ -461,6 +461,8 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
   onAddVideo,
   onDeleteVideo,
 }) => {
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(batch.name);
   const [playlistDraft, setPlaylistDraft] = useState(batch.youtube_playlist_url ?? '');
   const [vidTitle, setVidTitle] = useState('');
   const [vidTopic, setVidTopic] = useState('');
@@ -473,7 +475,57 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
     <div className="tva-glass rounded-2xl p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="font-display text-lg font-bold text-tva-text">{batch.name}</h3>
+          {editingName ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!nameDraft.trim()) return;
+                await onUpdate(batch, { name: nameDraft.trim() });
+                setEditingName(false);
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="text"
+                required
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                className="rounded-lg border border-tva-accent bg-tva-panel px-2.5 py-1 text-sm font-semibold text-tva-text"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-tva-accent px-2.5 py-1 text-xs font-semibold text-tva-accent-contrast"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNameDraft(batch.name);
+                  setEditingName(false);
+                }}
+                className="rounded-lg border border-tva-border px-2.5 py-1 text-xs text-tva-muted"
+              >
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-lg font-bold text-tva-text">{batch.name}</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setNameDraft(batch.name);
+                  setEditingName(true);
+                }}
+                className="rounded-md p-1 text-tva-muted hover:text-tva-accent"
+                aria-label="Rename batch"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <p className="text-xs text-tva-muted">ID: {batch.id}</p>
         </div>
 

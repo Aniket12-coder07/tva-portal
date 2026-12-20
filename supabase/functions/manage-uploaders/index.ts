@@ -17,16 +17,19 @@ Deno.serve(async (req) => {
     }
 
     const body = (await req.json()) as {
-      action?: 'create' | 'remove' | 'toggle_review';
+      action?: 'create' | 'remove' | 'toggle_review' | 'assign_batches';
+      role?: 'uploader' | 'mentor';
       email?: string;
       password?: string;
       userId?: string;
       canReviewSubmissions?: boolean;
+      batchIds?: string[];
     };
 
     if (body.action === 'create') {
       const email = body.email?.trim().toLowerCase();
       const password = body.password ?? '';
+      const role = body.role === 'mentor' ? 'mentor' : 'uploader';
       if (!email || password.length < 8) {
         return jsonResponse(
           { error: 'Valid email and password (min 8 characters) are required.' },
@@ -44,11 +47,12 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: authErr?.message ?? 'Failed to create user.' }, 400);
       }
 
+      const canReview = role === 'mentor' ? true : Boolean(body.canReviewSubmissions);
       const { error: staffErr } = await admin.from('staff').insert({
         user_id: created.user.id,
         email,
-        role: 'uploader',
-        can_review_submissions: Boolean(body.canReviewSubmissions),
+        role,
+        can_review_submissions: canReview,
       });
 
       if (staffErr) {
@@ -56,24 +60,54 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: staffErr.message }, 500);
       }
 
+      if (role === 'mentor' && Array.isArray(body.batchIds) && body.batchIds.length > 0) {
+        await admin.from('mentor_batches').insert(
+          body.batchIds.map((batchId) => ({ mentor_id: created.user!.id, batch_id: batchId }))
+        );
+      }
+
       await admin.from('audit_log').insert({
         actor_id: owner.id,
         actor_role: 'owner',
-        action: 'uploader_created',
+        action: role === 'mentor' ? 'mentor_created' : 'uploader_created',
         target_type: 'staff',
         target_id: created.user.id,
-        details: { email, can_review_submissions: Boolean(body.canReviewSubmissions) },
+        details: { email, role, can_review_submissions: canReview, batchIds: body.batchIds ?? [] },
       });
 
       return jsonResponse({
         ok: true,
-        uploader: {
+        staffMember: {
           user_id: created.user.id,
           email,
-          role: 'uploader',
-          can_review_submissions: Boolean(body.canReviewSubmissions),
+          role,
+          can_review_submissions: canReview,
         },
       });
+    }
+
+    if (body.action === 'assign_batches') {
+      if (!body.userId || !Array.isArray(body.batchIds)) {
+        return jsonResponse({ error: 'userId and batchIds array are required.' }, 400);
+      }
+
+      await admin.from('mentor_batches').delete().eq('mentor_id', body.userId);
+      if (body.batchIds.length > 0) {
+        await admin.from('mentor_batches').insert(
+          body.batchIds.map((batchId) => ({ mentor_id: body.userId!, batch_id: batchId }))
+        );
+      }
+
+      await admin.from('audit_log').insert({
+        actor_id: owner.id,
+        actor_role: 'owner',
+        action: 'mentor_batches_updated',
+        target_type: 'staff',
+        target_id: body.userId,
+        details: { batchIds: body.batchIds },
+      });
+
+      return jsonResponse({ ok: true });
     }
 
     if (body.action === 'remove') {
@@ -90,8 +124,8 @@ Deno.serve(async (req) => {
         .eq('user_id', body.userId)
         .maybeSingle();
 
-      if (!target || target.role !== 'uploader') {
-        return jsonResponse({ error: 'Uploader account not found.' }, 404);
+      if (!target || target.role === 'owner') {
+        return jsonResponse({ error: 'Staff account not found.' }, 404);
       }
 
       const { error: delErr } = await admin.auth.admin.deleteUser(body.userId);
@@ -102,7 +136,7 @@ Deno.serve(async (req) => {
       await admin.from('audit_log').insert({
         actor_id: owner.id,
         actor_role: 'owner',
-        action: 'uploader_removed',
+        action: `${target.role}_removed`,
         target_type: 'staff',
         target_id: body.userId,
         details: { email: target.email },
@@ -120,7 +154,7 @@ Deno.serve(async (req) => {
         .from('staff')
         .update({ can_review_submissions: body.canReviewSubmissions })
         .eq('user_id', body.userId)
-        .eq('role', 'uploader');
+        .neq('role', 'owner');
 
       if (error) {
         return jsonResponse({ error: error.message }, 500);
@@ -129,7 +163,7 @@ Deno.serve(async (req) => {
       await admin.from('audit_log').insert({
         actor_id: owner.id,
         actor_role: 'owner',
-        action: 'uploader_review_flag_updated',
+        action: 'staff_review_flag_updated',
         target_type: 'staff',
         target_id: body.userId,
         details: { can_review_submissions: body.canReviewSubmissions },

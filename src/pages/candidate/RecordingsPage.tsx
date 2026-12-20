@@ -1,204 +1,186 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Film, Filter, PlaySquare } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { CheckCircle2, Film, Filter, PlaySquare, Search } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { callEdgeFunction } from '../../lib/edgeFunctions';
 import { ProtectedContentGuard } from '../../components/protected/ProtectedContentGuard';
+import { HlsVideoPlayer } from '../../components/protected/HlsVideoPlayer';
 import { useCandidate } from '../../auth/CandidateContext';
-
-interface PlaylistVideoItem {
-  videoId: string;
-  title: string;
-  position: number;
-  topic: string | null;
-  subtopic: string | null;
-  dateLabel: string | null;
-}
 
 interface BatchVideoRow {
   id: string;
   title: string;
+  description: string | null;
+  subject: string | null;
   topic: string | null;
   date_label: string | null;
   video_url: string | null;
   storage_path: string | null;
+  b2_object_key: string | null;
+  hls_manifest_key: string | null;
+  storage_provider: string;
+  duration_seconds: number;
+  available_qualities: string[];
 }
 
-function isDirectVideoFile(url: string): boolean {
-  try {
-    const pathname = new URL(url).pathname.toLowerCase();
-    return /\.(mp4|webm|ogg|mov|m4v)$/.test(pathname);
-  } catch {
-    return false;
-  }
-}
-
-function normalizeEmbedUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    // Google Drive /view -> /preview
-    if (parsed.hostname.includes('drive.google.com') && parsed.pathname.includes('/view')) {
-      return url.replace('/view', '/preview');
-    }
-    // Single YouTube watch or youtu.be link -> youtube-nocookie embed
-    if (parsed.hostname.includes('youtube.com') && parsed.searchParams.get('v')) {
-      return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-        parsed.searchParams.get('v')!
-      )}?rel=0&modestbranding=1`;
-    }
-    if (parsed.hostname === 'youtu.be' && parsed.pathname.length > 1) {
-      return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-        parsed.pathname.slice(1)
-      )}?rel=0&modestbranding=1`;
-    }
-  } catch {
-    // fallback to original URL
-  }
-  return url;
+interface ProgressMapValue {
+  last_position_seconds: number;
+  completed: boolean;
 }
 
 export const RecordingsPage: React.FC = () => {
   const { student } = useCandidate();
-  const [playlistId, setPlaylistId] = useState<string | null>(null);
-  const [hasApiTitles, setHasApiTitles] = useState(false);
-  const [items, setItems] = useState<PlaylistVideoItem[]>([]);
-  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const requestedVideoId = searchParams.get('video');
 
-  const [directVideos, setDirectVideos] = useState<BatchVideoRow[]>([]);
-  const [selectedDirect, setSelectedDirect] = useState<BatchVideoRow | null>(null);
-  const [signedDirectUrl, setSignedDirectUrl] = useState<string | null>(null);
-  const [signingVideo, setSigningVideo] = useState(false);
+  const [videos, setVideos] = useState<BatchVideoRow[]>([]);
+  const [progressMap, setProgressMap] = useState<Record<string, ProgressMapValue>>({});
+  const [selected, setSelected] = useState<BatchVideoRow | null>(null);
+  const [streamInfo, setStreamInfo] = useState<{ url: string; isHls: boolean } | null>(null);
+  const [signing, setSigning] = useState(false);
 
+  const [search, setSearch] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [topicFilter, setTopicFilter] = useState('ALL');
-  const [dateFilter, setDateFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    const loadRecordings = async () => {
+    const load = async () => {
+      if (!supabase || !student) return;
       setLoading(true);
       setErrorMsg(null);
 
-      const [ytRes, directRes] = await Promise.all([
-        callEdgeFunction<{
-          playlistId: string | null;
-          hasApiTitles: boolean;
-          items: PlaylistVideoItem[];
-        }>('fetch-playlist-videos', {}, { requireAuth: true }),
+      const [vRes, pRes] = await Promise.all([
         supabase
-          ? supabase
-              .from('batch_videos')
-              .select('id, title, topic, date_label, video_url, storage_path')
-              .order('sort_order', { ascending: true })
-              .order('created_at', { ascending: true })
-          : Promise.resolve({ data: [] }),
+          .from('batch_videos')
+          .select(
+            'id, title, description, subject, topic, date_label, video_url, storage_path, b2_object_key, hls_manifest_key, storage_provider, duration_seconds, available_qualities'
+          )
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('video_progress')
+          .select('video_id, last_position_seconds, completed')
+          .eq('student_id', student.user_id),
       ]);
 
-      const loadedDirect = (directRes.data ?? []) as BatchVideoRow[];
-      setDirectVideos(loadedDirect);
-      if (loadedDirect.length > 0) {
-        setSelectedDirect(loadedDirect[0]);
+      if (vRes.error) {
+        setErrorMsg(vRes.error.message);
+        setLoading(false);
+        return;
       }
 
-      if (ytRes.ok && ytRes.data) {
-        setPlaylistId(ytRes.data.playlistId);
-        setHasApiTitles(ytRes.data.hasApiTitles);
-        setItems(ytRes.data.items ?? []);
-        if (ytRes.data.items && ytRes.data.items.length > 0) {
-          setSelectedVideoId(ytRes.data.items[0].videoId);
+      const list = (vRes.data ?? []) as BatchVideoRow[];
+      setVideos(list);
+
+      const map: Record<string, ProgressMapValue> = {};
+      ((pRes.data ?? []) as Array<{ video_id: string; last_position_seconds: number; completed: boolean }>).forEach(
+        (p) => {
+          map[p.video_id] = {
+            last_position_seconds: p.last_position_seconds,
+            completed: p.completed,
+          };
         }
-      } else if (loadedDirect.length === 0) {
-        setErrorMsg(ytRes.error ?? 'Unable to load batch recordings.');
+      );
+      setProgressMap(map);
+
+      if (list.length > 0) {
+        const found = requestedVideoId ? list.find((x) => x.id === requestedVideoId) : undefined;
+        setSelected(found ?? list[0]);
       }
 
       setLoading(false);
     };
-
-    loadRecordings();
-  }, []);
+    load();
+  }, [student, requestedVideoId]);
 
   useEffect(() => {
     let active = true;
-    if (!selectedDirect) {
-      setSignedDirectUrl(null);
-      return;
-    }
-    if (!selectedDirect.storage_path) {
-      setSignedDirectUrl(selectedDirect.video_url);
+    if (!selected) {
+      setStreamInfo(null);
       return;
     }
 
-    setSigningVideo(true);
-    setSignedDirectUrl(null);
-    callEdgeFunction<{ signedUrl?: string }>(
+    setSigning(true);
+    setStreamInfo(null);
+    callEdgeFunction<{ signedUrl?: string; isHls?: boolean }>(
       'get-signed-video-url',
-      { videoId: selectedDirect.id },
+      { videoId: selected.id },
       { requireAuth: true }
     ).then((res) => {
       if (!active) return;
-      setSignedDirectUrl(res.ok ? res.data?.signedUrl ?? null : null);
-      setSigningVideo(false);
+      if (res.ok && res.data?.signedUrl) {
+        setStreamInfo({ url: res.data.signedUrl, isHls: Boolean(res.data.isHls) });
+      } else {
+        setErrorMsg(res.error ?? 'Unable to load video stream.');
+      }
+      setSigning(false);
     });
 
     return () => {
       active = false;
     };
-  }, [selectedDirect]);
+  }, [selected]);
+
+  const subjects = useMemo(() => {
+    const s = new Set<string>();
+    videos.forEach((v) => v.subject && s.add(v.subject));
+    return ['ALL', ...Array.from(s)];
+  }, [videos]);
 
   const topics = useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.topic) set.add(i.topic);
-    });
-    directVideos.forEach((v) => {
-      if (v.topic) set.add(v.topic);
-    });
-    return ['ALL', ...Array.from(set)];
-  }, [items, directVideos]);
+    const s = new Set<string>();
+    videos.forEach((v) => v.topic && s.add(v.topic));
+    return ['ALL', ...Array.from(s)];
+  }, [videos]);
 
-  const dates = useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.dateLabel) set.add(i.dateLabel);
-    });
-    directVideos.forEach((v) => {
-      if (v.date_label) set.add(v.date_label);
-    });
-    return ['ALL', ...Array.from(set)];
-  }, [items, directVideos]);
-
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (topicFilter !== 'ALL' && item.topic !== topicFilter) return false;
-      if (dateFilter !== 'ALL' && item.dateLabel !== dateFilter) return false;
-      return true;
-    });
-  }, [items, topicFilter, dateFilter]);
-
-  const filteredDirect = useMemo(() => {
-    return directVideos.filter((v) => {
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return videos.filter((v) => {
+      if (subjectFilter !== 'ALL' && v.subject !== subjectFilter) return false;
       if (topicFilter !== 'ALL' && v.topic !== topicFilter) return false;
-      if (dateFilter !== 'ALL' && v.date_label !== dateFilter) return false;
+      if (
+        q &&
+        !v.title.toLowerCase().includes(q) &&
+        !(v.description ?? '').toLowerCase().includes(q) &&
+        !(v.topic ?? '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [directVideos, topicFilter, dateFilter]);
+  }, [videos, search, subjectFilter, topicFilter]);
 
-  const ytEmbedUrl = useMemo(() => {
-    if (!playlistId) return null;
-    if (selectedVideoId && hasApiTitles) {
-      return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-        selectedVideoId
-      )}?list=${encodeURIComponent(playlistId)}&rel=0&modestbranding=1`;
-    }
-    return `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(
-      playlistId
-    )}&rel=0&modestbranding=1`;
-  }, [playlistId, selectedVideoId, hasApiTitles]);
+  const selectedIndex = selected ? filtered.findIndex((v) => v.id === selected.id) : -1;
+
+  const handleSaveProgress = useCallback(
+    async (pos: number, dur: number, completed: boolean) => {
+      if (!supabase || !student || !selected) return;
+      setProgressMap((prev) => ({
+        ...prev,
+        [selected.id]: {
+          last_position_seconds: pos,
+          completed: completed || Boolean(prev[selected.id]?.completed),
+        },
+      }));
+      await supabase.from('video_progress').upsert({
+        student_id: student.user_id,
+        video_id: selected.id,
+        last_position_seconds: pos,
+        duration_seconds: dur,
+        completed: completed || Boolean(progressMap[selected.id]?.completed),
+        updated_at: new Date().toISOString(),
+      });
+    },
+    [student, selected, progressMap]
+  );
 
   return (
     <div className="space-y-6">
       <div>
         <p className="tva-label text-tva-accent">
-          {student?.batches?.name ?? 'Batch'} · Class Recordings
+          {student?.batches?.name ?? 'Batch'} · Protected HLS Streaming
         </p>
         <h1 className="mt-1 font-display text-2xl font-bold uppercase tracking-wide sm:text-3xl">
           Class Recordings
@@ -206,7 +188,7 @@ export const RecordingsPage: React.FC = () => {
         <div className="mt-2 h-0.5 w-16 bg-tva-accent" aria-hidden="true" />
       </div>
 
-      {loading && <p className="text-sm text-tva-muted">Loading recordings…</p>}
+      {loading && <p className="text-sm text-tva-muted">Loading lectures…</p>}
 
       {errorMsg && (
         <div className="rounded-xl border border-red-400/40 bg-red-950/30 p-4 text-xs text-red-200">
@@ -214,192 +196,145 @@ export const RecordingsPage: React.FC = () => {
         </div>
       )}
 
-      {!loading && !playlistId && directVideos.length === 0 && !errorMsg && (
+      {!loading && videos.length === 0 && !errorMsg && (
         <div className="tva-glass rounded-2xl p-6 text-sm text-tva-muted">
-          No recordings or video links are attached to your batch yet.
+          No lectures have been published for your batch yet.
         </div>
       )}
 
-      {/* Normal / Direct Video Player */}
-      {!loading && selectedDirect && (
+      {!loading && selected && (
         <section className="space-y-4">
           <ProtectedContentGuard>
-            {signingVideo ? (
+            {signing ? (
               <div className="flex aspect-video w-full items-center justify-center bg-black text-xs text-tva-muted">
-                Loading protected video…
+                Preparing secure stream…
               </div>
-            ) : !signedDirectUrl ? (
+            ) : !streamInfo ? (
               <div className="flex aspect-video w-full items-center justify-center bg-black text-xs text-red-300">
-                Unable to load video stream.
+                Video stream unavailable.
               </div>
-            ) : selectedDirect.storage_path || isDirectVideoFile(signedDirectUrl) ? (
-              <video
-                key={selectedDirect.id}
-                src={signedDirectUrl}
-                controls
-                controlsList="nodownload"
-                disablePictureInPicture
-                onContextMenu={(e) => e.preventDefault()}
-                className="aspect-video w-full bg-black"
-              />
             ) : (
-              <div className="aspect-video w-full bg-black">
-                <iframe
-                  key={selectedDirect.id}
-                  src={normalizeEmbedUrl(signedDirectUrl)}
-                  title={selectedDirect.title}
-                  className="h-full w-full"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              </div>
+              <HlsVideoPlayer
+                src={streamInfo.url}
+                isHls={streamInfo.isHls}
+                title={selected.title}
+                initialPositionSeconds={progressMap[selected.id]?.last_position_seconds ?? 0}
+                hasPrev={selectedIndex > 0}
+                hasNext={selectedIndex >= 0 && selectedIndex < filtered.length - 1}
+                onPrev={() => selectedIndex > 0 && setSelected(filtered[selectedIndex - 1])}
+                onNext={() =>
+                  selectedIndex >= 0 &&
+                  selectedIndex < filtered.length - 1 &&
+                  setSelected(filtered[selectedIndex + 1])
+                }
+                onProgress={handleSaveProgress}
+              />
             )}
           </ProtectedContentGuard>
 
-          <section className="tva-glass space-y-3 rounded-2xl p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 font-display text-lg font-bold">
-                <Film className="h-4 w-4 text-tva-accent" aria-hidden="true" />
-                <span>Batch Video Recordings</span>
-              </h2>
-              {(topics.length > 1 || dates.length > 1) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Filter className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
-                  {topics.length > 1 && (
-                    <select
-                      aria-label="Filter by topic"
-                      value={topicFilter}
-                      onChange={(e) => setTopicFilter(e.target.value)}
-                      className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
-                    >
-                      {topics.map((t) => (
-                        <option key={t} value={t}>
-                          {t === 'ALL' ? 'All Topics' : t}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {dates.length > 1 && (
-                    <select
-                      aria-label="Filter by date"
-                      value={dateFilter}
-                      onChange={(e) => setDateFilter(e.target.value)}
-                      className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
-                    >
-                      {dates.map((d) => (
-                        <option key={d} value={d}>
-                          {d === 'ALL' ? 'All Dates' : d}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+          <div className="tva-glass rounded-2xl p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-tva-text">{selected.title}</h2>
+              {selected.available_qualities?.length > 0 && (
+                <span className="tva-label rounded-full border border-tva-accent/40 px-2.5 py-0.5 text-tva-accent">
+                  {selected.available_qualities.join(' / ')}
+                </span>
               )}
             </div>
-
-            <div className="space-y-2">
-              {filteredDirect.map((vid, idx) => {
-                const active = vid.id === selectedDirect.id;
-                return (
-                  <button
-                    key={vid.id}
-                    type="button"
-                    onClick={() => setSelectedDirect(vid)}
-                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${
-                      active
-                        ? 'border-tva-accent bg-tva-panel font-semibold text-tva-accent'
-                        : 'border-tva-border bg-tva-panel/50 text-tva-text hover:border-tva-accent/60'
-                    }`}
-                  >
-                    <span>
-                      {String(idx + 1).padStart(2, '0')}. {vid.topic ? `[${vid.topic}] ` : ''}
-                      {vid.title}
-                    </span>
-                    {vid.date_label && (
-                      <span className="text-[11px] text-tva-muted">{vid.date_label}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+            {(selected.subject || selected.topic || selected.date_label) && (
+              <p className="mt-1 text-tva-muted">
+                {[selected.subject, selected.topic, selected.date_label].filter(Boolean).join(' · ')}
+              </p>
+            )}
+            {selected.description && (
+              <p className="mt-2 leading-relaxed text-tva-text/90">{selected.description}</p>
+            )}
+          </div>
         </section>
       )}
 
-      {/* YouTube Playlist Player (when configured) */}
-      {!loading && ytEmbedUrl && (
-        <ProtectedContentGuard>
-          <div className="aspect-video w-full bg-black">
-            <iframe
-              src={ytEmbedUrl}
-              title="Batch Class Recordings Playlist"
-              className="h-full w-full"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-            />
-          </div>
-        </ProtectedContentGuard>
-      )}
-
-      {!loading && items.length > 0 && (
+      {!loading && videos.length > 0 && (
         <section className="tva-glass space-y-4 rounded-2xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 font-display text-lg font-bold">
-              <PlaySquare className="h-4 w-4 text-tva-accent" aria-hidden="true" />
-              <span>Playlist Sessions</span>
+              <Film className="h-4 w-4 text-tva-accent" aria-hidden="true" />
+              <span>Lectures ({filtered.length})</span>
             </h2>
 
-            {hasApiTitles && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Filter className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
-                <select
-                  aria-label="Filter by topic"
-                  value={topicFilter}
-                  onChange={(e) => setTopicFilter(e.target.value)}
-                  className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
-                >
-                  {topics.map((t) => (
-                    <option key={t} value={t}>
-                      {t === 'ALL' ? 'All Topics' : t}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter by date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
-                >
-                  {dates.map((d) => (
-                    <option key={d} value={d}>
-                      {d === 'ALL' ? 'All Dates' : d}
-                    </option>
-                  ))}
-                </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-tva-muted" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search lectures…"
+                  className="rounded-xl border border-tva-border bg-tva-panel py-1.5 pl-8 pr-3 text-xs text-tva-text"
+                />
               </div>
-            )}
+              {subjects.length > 1 && (
+                <select
+                  aria-label="Filter by subject"
+                  value={subjectFilter}
+                  onChange={(e) => setSubjectFilter(e.target.value)}
+                  className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
+                >
+                  {subjects.map((s) => (
+                    <option key={s} value={s}>
+                      {s === 'ALL' ? 'All Subjects' : s}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {topics.length > 1 && (
+                <label className="inline-flex items-center gap-1">
+                  <Filter className="h-3.5 w-3.5 text-tva-accent" aria-hidden="true" />
+                  <select
+                    aria-label="Filter by topic"
+                    value={topicFilter}
+                    onChange={(e) => setTopicFilter(e.target.value)}
+                    className="rounded-xl border border-tva-border bg-tva-panel px-2.5 py-1.5 text-xs text-tva-text"
+                  >
+                    {topics.map((t) => (
+                      <option key={t} value={t}>
+                        {t === 'ALL' ? 'All Topics' : t}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
 
           <div className="space-y-2">
-            {filteredItems.map((video, idx) => {
-              const active = video.videoId === selectedVideoId;
+            {filtered.map((vid, idx) => {
+              const active = selected?.id === vid.id;
+              const done = Boolean(progressMap[vid.id]?.completed);
               return (
                 <button
-                  key={video.videoId}
+                  key={vid.id}
                   type="button"
-                  onClick={() => setSelectedVideoId(video.videoId)}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${
+                  onClick={() => setSelected(vid)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${
                     active
                       ? 'border-tva-accent bg-tva-panel font-semibold text-tva-accent'
                       : 'border-tva-border bg-tva-panel/50 text-tva-text hover:border-tva-accent/60'
                   }`}
                 >
-                  <span>
-                    {String(idx + 1).padStart(2, '0')}. {video.title}
+                  <span className="flex items-center gap-2 min-w-0">
+                    {done ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-label="Completed" />
+                    ) : (
+                      <PlaySquare className="h-3.5 w-3.5 shrink-0 text-tva-accent" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      {String(idx + 1).padStart(2, '0')}. {vid.subject ? `[${vid.subject}] ` : ''}
+                      {vid.title}
+                    </span>
                   </span>
-                  {video.dateLabel && (
-                    <span className="text-[11px] text-tva-muted">{video.dateLabel}</span>
-                  )}
+                  <span className="shrink-0 text-[11px] text-tva-muted">
+                    {vid.date_label ?? (vid.topic || '')}
+                  </span>
                 </button>
               );
             })}

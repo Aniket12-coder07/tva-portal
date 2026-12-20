@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Clock, History, ListChecks } from 'lucide-react';
+import { ArrowRight, BarChart3, Clock, History, ListChecks } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useCandidate } from '../../auth/CandidateContext';
 
@@ -19,6 +19,7 @@ interface PracticeTestRow {
   title: string;
   topic: string;
   duration_minutes: number;
+  is_timed: boolean;
 }
 
 interface AttemptRow {
@@ -44,7 +45,7 @@ export const PracticeTestsPage: React.FC = () => {
       const [tRes, aRes] = await Promise.all([
         supabase
           .from('practice_tests')
-          .select('id, title, topic, duration_minutes')
+          .select('id, title, topic, duration_minutes, is_timed')
           .eq('is_published', true)
           .order('created_at', { ascending: false }),
         supabase
@@ -52,7 +53,7 @@ export const PracticeTestsPage: React.FC = () => {
           .select('id, test_id, score, total_questions, submitted_at, practice_tests(title, topic)')
           .eq('student_id', student.user_id)
           .order('submitted_at', { ascending: false })
-          .limit(20),
+          .limit(30),
       ]);
       setTests((tRes.data ?? []) as PracticeTestRow[]);
       setAttempts((aRes.data ?? []) as unknown as AttemptRow[]);
@@ -60,6 +61,22 @@ export const PracticeTestsPage: React.FC = () => {
     };
     load();
   }, [student]);
+
+  const topicBreakdown = useMemo(() => {
+    const agg: Record<string, { score: number; total: number; attempts: number }> = {};
+    attempts.forEach((a) => {
+      const topic = a.practice_tests?.topic ?? 'General';
+      if (!agg[topic]) agg[topic] = { score: 0, total: 0, attempts: 0 };
+      agg[topic].score += a.score;
+      agg[topic].total += a.total_questions;
+      agg[topic].attempts += 1;
+    });
+    return Object.entries(agg).map(([topic, d]) => ({
+      topic,
+      pct: Math.round((d.score / Math.max(1, d.total)) * 100),
+      attempts: d.attempts,
+    }));
+  }, [attempts]);
 
   const filteredTests = tests.filter(
     (t) => topicFilter === 'ALL' || t.topic === topicFilter
@@ -74,6 +91,30 @@ export const PracticeTestsPage: React.FC = () => {
         </h1>
         <div className="mt-2 h-0.5 w-16 bg-tva-accent" aria-hidden="true" />
       </div>
+
+      {/* Topic-wise Performance Breakdown */}
+      {topicBreakdown.length > 0 && (
+        <section className="tva-glass space-y-3 rounded-2xl p-5" aria-label="Performance tracking">
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold">
+            <BarChart3 className="h-4 w-4 text-tva-accent" aria-hidden="true" />
+            <span>Performance by Topic</span>
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {topicBreakdown.map((item) => (
+              <div key={item.topic} className="rounded-xl border border-tva-border bg-tva-panel/60 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-tva-text">{item.topic}</span>
+                  <span className="font-bold text-tva-accent">{item.pct}%</span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-tva-bg">
+                  <div className="h-full bg-tva-accent" style={{ width: `${item.pct}%` }} />
+                </div>
+                <p className="mt-1 text-[10px] text-tva-muted">{item.attempts} attempt(s)</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Topic Filter */}
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter practice tests by topic">
@@ -122,7 +163,7 @@ export const PracticeTestsPage: React.FC = () => {
                   </h3>
                   <p className="mt-1 flex items-center gap-1 text-xs text-tva-muted">
                     <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t.duration_minutes} minutes
+                    {t.is_timed ? `${t.duration_minutes} minutes (Timed)` : 'Untimed Practice'}
                   </p>
                 </div>
                 <ArrowRight className="h-4 w-4 text-tva-accent" aria-hidden="true" />

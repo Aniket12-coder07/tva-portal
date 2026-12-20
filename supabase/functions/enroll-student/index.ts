@@ -31,10 +31,14 @@ Deno.serve(async (req) => {
         .update({ last_login_at: new Date().toISOString() })
         .eq('user_id', user.id);
 
+      // Ensure student_batches mirror exists
+      await admin
+        .from('student_batches')
+        .upsert({ student_id: user.id, batch_id: existing.batch_id });
+
       return jsonResponse({ student: existing });
     }
 
-    // New student: requires a verified batchId
     if (!body.batchId) {
       return jsonResponse(
         { error: 'Batch access code verification is required for first-time sign in.', needsCode: true },
@@ -76,6 +80,10 @@ Deno.serve(async (req) => {
     if (insertErr) {
       return jsonResponse({ error: insertErr.message }, 500);
     }
+
+    await admin
+      .from('student_batches')
+      .upsert({ student_id: user.id, batch_id: batch.id });
 
     return jsonResponse({ student: created });
   } catch {

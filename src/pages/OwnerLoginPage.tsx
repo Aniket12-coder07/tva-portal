@@ -54,7 +54,7 @@ export const OwnerLoginPage: React.FC = () => {
 
       if (!staffRow) {
         await supabase.auth.signOut();
-        setErrorMsg('This account does not have Owner or Uploader access.');
+        setErrorMsg('This account does not have Owner, Mentor, or Uploader access.');
         setSubmitting(false);
         return;
       }
@@ -82,9 +82,9 @@ export const OwnerLoginPage: React.FC = () => {
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-tva-accent/50 bg-tva-panel text-tva-accent">
               <KeyRound className="h-6 w-6" aria-hidden="true" />
             </div>
-            <p className="tva-label text-tva-accent">Staff Sign In</p>
+            <p className="tva-label text-tva-accent">Owner · Mentor · Uploader Sign In</p>
             <h1 className="mt-1 font-display text-2xl font-bold uppercase tracking-wide">
-              Owner Portal
+              Staff Portal
             </h1>
             <div className="mx-auto mt-2.5 h-0.5 w-14 bg-tva-accent" aria-hidden="true" />
           </div>
@@ -172,6 +172,15 @@ export const OwnerLoginPage: React.FC = () => {
             >
               {submitting ? 'Signing in…' : 'Sign In'}
             </button>
+
+            <div className="text-center">
+              <Link
+                to="/reset-password"
+                className="text-xs text-tva-muted transition-colors hover:text-tva-accent hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
           </form>
         </div>
       </main>

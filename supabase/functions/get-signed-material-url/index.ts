@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
     }
 
     const { kind, id } = (await req.json()) as {
-      kind?: 'material' | 'worksheet' | 'feedback';
+      kind?: 'material' | 'worksheet' | 'feedback' | 'question_image';
       id?: string;
     };
 
@@ -40,22 +40,52 @@ Deno.serve(async (req) => {
 
     let bucket = 'materials';
     let storagePath: string | null = null;
+    let allowDownload = false;
+    let mimeType = 'application/pdf';
 
     if (kind === 'material') {
       const { data: mat } = await admin
         .from('materials')
-        .select('storage_path')
+        .select('storage_path, batch_id, allow_download, mime_type, is_published, publish_at')
         .eq('id', id)
         .maybeSingle();
-      storagePath = mat?.storage_path ?? null;
+
+      if (!mat || !mat.is_published || (mat.publish_at && new Date(mat.publish_at) > new Date())) {
+        return jsonResponse({ error: 'Material not found.' }, 404);
+      }
+
+      if (mat.batch_id && mat.batch_id !== student.batch_id) {
+        const { data: sb } = await admin
+          .from('student_batches')
+          .select('batch_id')
+          .eq('student_id', user.id)
+          .eq('batch_id', mat.batch_id)
+          .maybeSingle();
+        if (!sb) {
+          return jsonResponse({ error: 'Forbidden' }, 403);
+        }
+      }
+
+      storagePath = mat.storage_path;
+      allowDownload = Boolean(mat.allow_download);
+      mimeType = mat.mime_type ?? 'application/pdf';
     } else if (kind === 'worksheet') {
       const { data: assignment } = await admin
         .from('assignments')
         .select('worksheet_storage_path, batch_id')
         .eq('id', id)
         .maybeSingle();
-      if (!assignment || assignment.batch_id !== student.batch_id) {
-        return jsonResponse({ error: 'Forbidden' }, 403);
+      if (!assignment) {
+        return jsonResponse({ error: 'Not found' }, 404);
+      }
+      if (assignment.batch_id && assignment.batch_id !== student.batch_id) {
+        const { data: sb } = await admin
+          .from('student_batches')
+          .select('batch_id')
+          .eq('student_id', user.id)
+          .eq('batch_id', assignment.batch_id)
+          .maybeSingle();
+        if (!sb) return jsonResponse({ error: 'Forbidden' }, 403);
       }
       storagePath = assignment.worksheet_storage_path;
     } else if (kind === 'feedback') {
@@ -69,22 +99,31 @@ Deno.serve(async (req) => {
       }
       bucket = 'submissions';
       storagePath = sub.feedback_file_path;
+    } else if (kind === 'question_image') {
+      const { data: q } = await admin
+        .from('practice_questions')
+        .select('image_path')
+        .eq('id', id)
+        .maybeSingle();
+      bucket = 'question-images';
+      storagePath = q?.image_path ?? null;
+      mimeType = 'image/jpeg';
     }
 
     if (!storagePath) {
       return jsonResponse({ error: 'File not found.' }, 404);
     }
 
-    // Short-lived 60-second signed URL
+    const ttl = allowDownload ? 300 : 60;
     const { data: signed, error: signErr } = await admin.storage
       .from(bucket)
-      .createSignedUrl(storagePath, 60);
+      .createSignedUrl(storagePath, ttl);
 
     if (signErr || !signed?.signedUrl) {
       return jsonResponse({ error: signErr?.message ?? 'Unable to generate signed URL.' }, 500);
     }
 
-    return jsonResponse({ signedUrl: signed.signedUrl });
+    return jsonResponse({ signedUrl: signed.signedUrl, allowDownload, mimeType });
   } catch {
     return jsonResponse({ error: 'Bad request.' }, 400);
   }

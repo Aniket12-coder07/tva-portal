@@ -18,6 +18,7 @@ import { DeletionRequestsPage } from './pages/owner/DeletionRequestsPage';
 import { AuditLogPage } from './pages/owner/AuditLogPage';
 import { OwnerAssignmentsPage } from './pages/owner/OwnerAssignmentsPage';
 import { OwnerAssignmentReviewPage } from './pages/owner/OwnerAssignmentReviewPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { CandidateEntryPage } from './pages/candidate/CandidateEntryPage';
 import { CandidateLayout } from './pages/candidate/CandidateLayout';
 import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
@@ -26,6 +27,11 @@ import { AssignmentsPage } from './pages/candidate/AssignmentsPage';
 import { AboutAndLakshyaPage } from './pages/candidate/AboutAndLakshyaPage';
 import { ResultsAndFeedbackPage } from './pages/candidate/ResultsAndFeedbackPage';
 import { CandidateSettingsPage } from './pages/candidate/CandidateSettingsPage';
+import { CurrentAffairsPage } from './pages/candidate/CurrentAffairsPage';
+import { NotificationsPage } from './pages/candidate/NotificationsPage';
+import { VideosManagerPage } from './pages/owner/VideosManagerPage';
+import { CurrentAffairsEditorPage } from './pages/owner/CurrentAffairsEditorPage';
+import { OwnerSettingsPage } from './pages/owner/OwnerSettingsPage';
 
 // Lazy-load heavier modules (Leaflet, pdfjs-dist, practice runner) for faster mobile FCP
 const StudentsPage = lazy(() =>
@@ -63,7 +69,11 @@ const PageLoader: React.FC = () => (
 
 const ReviewerGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { staff } = useAuth();
-  if (staff?.role === 'owner' || (staff?.role === 'uploader' && staff.can_review_submissions)) {
+  if (
+    staff?.role === 'owner' ||
+    staff?.role === 'mentor' ||
+    (staff?.role === 'uploader' && staff.can_review_submissions)
+  ) {
     return <>{children}</>;
   }
   return <Navigate to="/owner/dashboard" replace />;
@@ -78,6 +88,7 @@ export const App: React.FC = () => {
             <Suspense fallback={<PageLoader />}>
               <Routes>
                 <Route path="/" element={<StartScreen />} />
+                <Route path="/reset-password" element={<ResetPasswordPage />} />
 
                 {/* Candidate Flow & Area */}
                 <Route path="/candidate" element={<CandidateEntryPage />} />
@@ -96,24 +107,43 @@ export const App: React.FC = () => {
                   <Route path="assignments/:id" element={<AssignmentDetailPage />} />
                   <Route path="practice" element={<PracticeTestsPage />} />
                   <Route path="practice/:id" element={<PracticeTestRunnerPage />} />
+                  <Route path="current-affairs" element={<CurrentAffairsPage />} />
+                  <Route path="notifications" element={<NotificationsPage />} />
                   <Route path="about" element={<AboutAndLakshyaPage />} />
                   <Route path="results" element={<ResultsAndFeedbackPage />} />
                   <Route path="settings" element={<CandidateSettingsPage />} />
                 </Route>
 
-                {/* Owner & Uploader Portal */}
+                {/* Owner, Mentor & Uploader Portal */}
                 <Route path="/owner" element={<OwnerLoginPage />} />
                 <Route
                   path="/owner"
                   element={
-                    <RoleGuard allowedRoles={['owner', 'uploader']}>
+                    <RoleGuard allowedRoles={['owner', 'mentor', 'uploader']}>
                       <OwnerPortalLayout />
                     </RoleGuard>
                   }
                 >
                   <Route path="dashboard" element={<OwnerOverviewPage />} />
                   <Route path="content" element={<ContentPage />} />
+                  <Route path="current-affairs" element={<CurrentAffairsEditorPage />} />
                   <Route path="practice" element={<OwnerPracticeTestsPage />} />
+                  <Route
+                    path="videos"
+                    element={
+                      <RoleGuard allowedRoles={['owner']}>
+                        <VideosManagerPage />
+                      </RoleGuard>
+                    }
+                  />
+                  <Route
+                    path="settings"
+                    element={
+                      <RoleGuard allowedRoles={['owner']}>
+                        <OwnerSettingsPage />
+                      </RoleGuard>
+                    }
+                  />
                   <Route
                     path="assignments"
                     element={
