@@ -209,3 +209,32 @@ export async function signBunnyCdnUrl(
   }
   return `${cdnBase}${normalizedPath}?token=${b64}&expires=${expires}`;
 }
+
+/**
+ * Cloudflare Worker Signed Video Proxy (Free-tier Bunny CDN replacement).
+ * Matches cloudflare-worker/video-proxy.js HMAC-SHA256 verification.
+ * Reads CDN_PROXY_URL and CDN_SIGNING_SECRET from environment.
+ */
+export async function signCdnProxyUrl(
+  objectPath: string,
+  expiresSeconds = 3600,
+  directoryPrefix?: string
+): Promise<string | null> {
+  const proxyBase = Deno.env.get('CDN_PROXY_URL')?.replace(/\/+$/, '');
+  const secret = Deno.env.get('CDN_SIGNING_SECRET');
+  if (!proxyBase || !secret) return null;
+
+  const normalizedPath = objectPath.startsWith('/') ? objectPath : `/${objectPath}`;
+  const expires = Math.floor(Date.now() / 1000) + expiresSeconds;
+
+  if (directoryPrefix) {
+    const tokenPath = directoryPrefix.startsWith('/') ? directoryPrefix : `/${directoryPrefix}`;
+    const payload = `dir:${tokenPath}:${expires}`;
+    const sigHex = toHex(await hmacSha256(new TextEncoder().encode(secret), payload));
+    return `${proxyBase}/tva_sig=${sigHex}&tva_path=${encodeURIComponent(tokenPath)}&tva_exp=${expires}${normalizedPath}`;
+  }
+
+  const payload = `${normalizedPath}:${expires}`;
+  const sigHex = toHex(await hmacSha256(new TextEncoder().encode(secret), payload));
+  return `${proxyBase}${normalizedPath}?token=${sigHex}&expires=${expires}`;
+}

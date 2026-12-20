@@ -1,9 +1,9 @@
 # Trisha Victory Academy — Portal Guide
 
 > **Tagline:** Prepare With Purpose  
-> Private, students-only SSB preparation portal with **Backblaze B2 + Bunny CDN HLS streaming**, **Supabase Auth/RLS/Edge Functions**, **Mentor & Uploader roles**, and **Owner Command Center**.
+> Private, students-only SSB preparation portal with **IDrive e2 (Singapore) private video storage**, **Cloudflare Worker Signed CDN Proxy** *(free Bunny CDN replacement)*, **Supabase Auth/RLS/Edge Functions**, **Mentor & Uploader roles**, and **Owner Command Center**.
 
-For full production deployment (Backblaze B2, Bunny CDN, FFmpeg server, Edge Function secrets, backups, monitoring, and 1,000-student / 7 GB test checklist), see **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)**.
+For full production deployment (IDrive e2, Cloudflare Worker CDN proxy, FFmpeg HLS server, Edge Function secrets, Resend SMTP, CI, backups, monitoring, and scaling checklist), see **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)**.
 
 ---
 
@@ -16,13 +16,14 @@ Sign in at **`/owner`** using your Owner email and password (or click **Forgot p
 2. Change your **Owner Login Email** (e.g. `academytrishavictory@gmail.com`) and set a strong password.
 3. Configure **Max Concurrent Devices Per Student** (default `2`) and **Owner Alert Email** for security and failed-upload alerts.
 
-### 2. Upload Lectures (5–7 GB+ Direct Upload via Backblaze B2 + Bunny CDN)
+### 2. Upload Lectures (5–7 GB+ Direct Upload via IDrive e2 / S3 + Cloudflare CDN)
 1. Open **Video Manager** (`/owner/videos`).
 2. Choose the target **Batch**, enter title, description, subject, topic, and optional publish schedule.
-3. Select a large video file (5–7 GB+ supported). It uploads in **resumable 10 MB multipart chunks** straight to private Backblaze B2 storage, with progress bar and **Pause / Resume / Retry** support.
+3. Select a large video file (5–7 GB+ supported). It uploads in **resumable 10 MB multipart chunks** straight to private **IDrive e2 (Singapore)** storage, with progress bar and **Pause / Resume / Retry** support.
    - Files under 50 MB can also fall back to private Supabase Storage.
-4. Once uploaded, the optional FFmpeg server converts it to adaptive **HLS (480p / 720p / optional 1080p)** with automatic thumbnail generation and delivers it through signed Bunny CDN links directly inside the portal.
-5. Students never leave the website and never see YouTube or Google Drive links. Playback includes resume position, speed controls, fullscreen, Next/Previous lecture navigation, and a moving watermark with student code (`TVA-XXXX`), name, email, and live timestamp.
+4. Videos play immediately inside the portal via 1-hour private signed URLs (or via the optional **Cloudflare Worker Signed CDN Proxy** for free edge caching and HLS streaming — no Bunny CDN account needed!).
+5. Optional: deploy `server/` (Docker + FFmpeg) for automatic adaptive **HLS (480p / 720p / 1080p)** conversion and thumbnail generation.
+6. Students never leave the website and never see YouTube or Google Drive links. Playback includes resume position, speed controls, fullscreen, Next/Previous lecture navigation, and a moving watermark with student code (`TVA-XXXX`), name, email, and live timestamp.
 
 ### 3. Add a Batch & Access Code
 1. Open **Batches & Codes** (`/owner/batches`).
@@ -68,4 +69,4 @@ Sign in at **`/owner`** using your Owner email and password (or click **Forgot p
 
 1. Push code to GitHub (never commit `.env` or secret tokens).
 2. Import the repository in **Vercel** with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
-3. Follow **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)** to finish Supabase migration, Edge Function deployment, Backblaze B2, Bunny CDN, Resend SMTP, and FFmpeg server setup.
+3. Follow **[DEPLOYMENT_AND_SCALING.md](./DEPLOYMENT_AND_SCALING.md)** to configure the optional free Cloudflare Worker CDN proxy, Resend SMTP, and FFmpeg HLS server.

@@ -1,0 +1,15 @@
+name = "tva-video-proxy"
+main = "video-proxy.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Replace with your exact Vercel or custom portal domain after testing (e.g. "https://tva-portal.vercel.app")
+ALLOWED_ORIGIN = "*"
+
+# Set these secrets using `npx wrangler secret put <NAME>`:
+#   CDN_SIGNING_SECRET   (must match Supabase Edge Function secret CDN_SIGNING_SECRET)
+#   ORIGIN_S3_ENDPOINT   (e.g. s3.ap-southeast-1.idrivee2.com)
+#   ORIGIN_REGION        (e.g. ap-southeast-1)
+#   ORIGIN_BUCKET        (e.g. tva-private-videos)
+#   ORIGIN_ACCESS_KEY    (IDrive e2 / S3 Access Key ID)
+#   ORIGIN_SECRET_KEY    (IDrive e2 / S3 Secret Access Key)

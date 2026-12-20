@@ -45,6 +45,8 @@ const PORT = Number(process.env.PORT ?? 4000);
 const SUPABASE_URL = process.env.SUPABASE_URL ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
 const B2_BUCKET = process.env.B2_BUCKET_NAME ?? '';
+const CDN_PROXY_URL = (process.env.CDN_PROXY_URL ?? '').replace(/\/+$/, '');
+const CDN_SIGNING_SECRET = process.env.CDN_SIGNING_SECRET ?? '';
 const BUNNY_CDN_URL = (process.env.BUNNY_CDN_URL ?? '').replace(/\/+$/, '');
 const BUNNY_TOKEN_KEY = process.env.BUNNY_TOKEN_KEY ?? '';
 const WEBHOOK_SECRET = process.env.TRANSCODE_WEBHOOK_SECRET ?? '';
@@ -69,6 +71,24 @@ const s3 =
         forcePathStyle: true,
       })
     : null;
+
+function signCdnProxyPath(objectPath: string, expiresSeconds = 3600, dirPrefix?: string): string {
+  const normalized = objectPath.startsWith('/') ? objectPath : `/${objectPath}`;
+  const expires = Math.floor(Date.now() / 1000) + expiresSeconds;
+  if (dirPrefix) {
+    const tokenPath = dirPrefix.startsWith('/') ? dirPrefix : `/${dirPrefix}`;
+    const sig = crypto
+      .createHmac('sha256', CDN_SIGNING_SECRET)
+      .update(`dir:${tokenPath}:${expires}`)
+      .digest('hex');
+    return `${CDN_PROXY_URL}/tva_sig=${sig}&tva_path=${encodeURIComponent(tokenPath)}&tva_exp=${expires}${normalized}`;
+  }
+  const sig = crypto
+    .createHmac('sha256', CDN_SIGNING_SECRET)
+    .update(`${normalized}:${expires}`)
+    .digest('hex');
+  return `${CDN_PROXY_URL}${normalized}?token=${sig}&expires=${expires}`;
+}
 
 function signBunnyPath(objectPath: string, expiresSeconds = 3600, dirPrefix?: string): string {
   const normalized = objectPath.startsWith('/') ? objectPath : `/${objectPath}`;
@@ -312,7 +332,8 @@ app.get('/health', (_req, res) => {
     timestamp: new Date().toISOString(),
     configured: {
       supabase: Boolean(supabase),
-      b2: Boolean(s3 && B2_BUCKET),
+      storage: Boolean(s3 && B2_BUCKET),
+      cdnProxy: Boolean(CDN_PROXY_URL && CDN_SIGNING_SECRET),
       bunny: Boolean(BUNNY_CDN_URL),
     },
   });
@@ -384,12 +405,19 @@ app.post('/api/videos/sign', async (req, res) => {
     if (!sb) return res.status(403).json({ error: 'Forbidden' });
   }
 
+  if (video.hls_manifest_key && CDN_PROXY_URL && CDN_SIGNING_SECRET) {
+    const dir = video.hls_manifest_key.split('/').slice(0, -1).join('/') + '/';
+    return res.json({ signedUrl: signCdnProxyPath(video.hls_manifest_key, 3600, dir), isHls: true, provider: 'cloudflare_proxy' });
+  }
   if (video.hls_manifest_key && BUNNY_CDN_URL) {
     const dir = video.hls_manifest_key.split('/').slice(0, -1).join('/') + '/';
-    return res.json({ signedUrl: signBunnyPath(video.hls_manifest_key, 3600, dir), isHls: true });
+    return res.json({ signedUrl: signBunnyPath(video.hls_manifest_key, 3600, dir), isHls: true, provider: 'bunny_cdn' });
+  }
+  if (video.b2_object_key && CDN_PROXY_URL && CDN_SIGNING_SECRET) {
+    return res.json({ signedUrl: signCdnProxyPath(video.b2_object_key, 3600), isHls: false, provider: 'cloudflare_proxy' });
   }
   if (video.b2_object_key && BUNNY_CDN_URL) {
-    return res.json({ signedUrl: signBunnyPath(video.b2_object_key, 3600), isHls: false });
+    return res.json({ signedUrl: signBunnyPath(video.b2_object_key, 3600), isHls: false, provider: 'bunny_cdn' });
   }
   if (video.b2_object_key && s3 && B2_BUCKET) {
     const url = await getSignedUrl(
@@ -397,7 +425,7 @@ app.post('/api/videos/sign', async (req, res) => {
       new GetObjectCommand({ Bucket: B2_BUCKET, Key: video.b2_object_key }),
       { expiresIn: 3600 }
     );
-    return res.json({ signedUrl: url, isHls: false });
+    return res.json({ signedUrl: url, isHls: false, provider: 's3_direct' });
   }
 
   return res.status(503).json({ error: 'Storage delivery not configured' });

@@ -398,7 +398,7 @@ export const VideosManagerPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <p className="tva-label text-tva-accent">Backblaze B2 + Bunny CDN · Multipart Uploader</p>
+        <p className="tva-label text-tva-accent">IDrive e2 / S3 + Cloudflare CDN · Multipart Uploader</p>
         <h1 className="mt-1 font-display text-2xl font-bold uppercase tracking-wide sm:text-3xl">
           Video Lecture Manager
         </h1>
@@ -431,7 +431,7 @@ export const VideosManagerPage: React.FC = () => {
             aria-label="Storage target"
             className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
           >
-            <option value="b2">Backblaze B2 + Bunny CDN (5–7 GB+ Multipart)</option>
+            <option value="b2">Private Cloud Storage (IDrive e2 / S3 · 5–7 GB+ Multipart)</option>
             <option value="supabase">Supabase Private Storage (Max 50 MB)</option>
           </select>
         </div>
@@ -603,7 +603,10 @@ export const VideosManagerPage: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-tva-muted">
-                {v.storage_provider} · {fmtBytes(v.file_size_bytes)}
+                {v.storage_provider === 'backblaze_bunny'
+                  ? 'Private Cloud (IDrive e2 / S3)'
+                  : v.storage_provider}{' '}
+                · {fmtBytes(v.file_size_bytes)}
                 {v.available_qualities?.length ? ` · ${v.available_qualities.join('/')}` : ''}
                 {!v.is_published ? ' · Hidden' : ''}
               </p>

@@ -4,6 +4,7 @@ import {
   createB2PresignedUrl,
   getB2Config,
   signBunnyCdnUrl,
+  signCdnProxyUrl,
 } from '../_shared/b2AndBunny.ts';
 
 Deno.serve(async (req) => {
@@ -75,25 +76,34 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Video is not available yet.' }, 403);
     }
 
-    // 1. Backblaze B2 + Bunny CDN (HLS preferred, raw MP4 fallback)
+    // 1. Private S3-compatible storage (IDrive e2 / R2 / B2)
+    //    Priority: Cloudflare Worker Signed Proxy -> Optional Bunny CDN -> Direct S3 presigned URL
     if (video.storage_provider === 'backblaze_bunny') {
       if (video.hls_manifest_key) {
         const dirPrefix = video.hls_manifest_key.split('/').slice(0, -1).join('/') + '/';
+        const workerHls = await signCdnProxyUrl(video.hls_manifest_key, 3600, dirPrefix);
+        if (workerHls) {
+          return jsonResponse({ signedUrl: workerHls, isHls: true, provider: 'cloudflare_proxy' });
+        }
         const bunnyHls = await signBunnyCdnUrl(video.hls_manifest_key, 3600, dirPrefix);
         if (bunnyHls) {
-          return jsonResponse({ signedUrl: bunnyHls, isHls: true });
+          return jsonResponse({ signedUrl: bunnyHls, isHls: true, provider: 'bunny_cdn' });
         }
       }
 
       if (video.b2_object_key) {
+        const workerMp4 = await signCdnProxyUrl(video.b2_object_key, 3600);
+        if (workerMp4) {
+          return jsonResponse({ signedUrl: workerMp4, isHls: false, provider: 'cloudflare_proxy' });
+        }
         const bunnyMp4 = await signBunnyCdnUrl(video.b2_object_key, 3600);
         if (bunnyMp4) {
-          return jsonResponse({ signedUrl: bunnyMp4, isHls: false });
+          return jsonResponse({ signedUrl: bunnyMp4, isHls: false, provider: 'bunny_cdn' });
         }
         const cfg = getB2Config();
         if (cfg) {
-          const b2Signed = await createB2PresignedUrl(cfg, 'GET', video.b2_object_key, {}, 3600);
-          return jsonResponse({ signedUrl: b2Signed, isHls: false });
+          const s3Signed = await createB2PresignedUrl(cfg, 'GET', video.b2_object_key, {}, 3600);
+          return jsonResponse({ signedUrl: s3Signed, isHls: false, provider: 's3_direct' });
         }
       }
       return jsonResponse({ error: 'Video storage keys are not configured.' }, 503);
