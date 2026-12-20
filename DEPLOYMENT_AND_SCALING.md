@@ -49,7 +49,7 @@ Target Owner email: `academytrishavictory@gmail.com`
 2. Go to **Application Keys → Add a New Application Key**:
    - Allow access only to `tva-private-videos`.
    - Capabilities: Read & Write (needed for multipart upload and server transcoding).
-   - Copy **`keyID`** (`B2_KEY_ID`) and **`applicationKey`** (`B2_APPLICATION_KEY`).
+   - Copy **`keyID`** (`B2_KEY_ID`) and **`applicationKey`** (`B2_APP_KEY`).
 3. Note your bucket's **S3 Endpoint** (e.g. `https://s3.us-west-004.backblazeb2.com`) and **Region** (e.g. `us-west-004`).
 4. Configure **CORS Rules** on the bucket (required for browser multipart upload — **`ETag` must be exposed!**):
    - Use the Backblaze B2 CLI or dashboard S3 CORS config:
@@ -77,7 +77,7 @@ Target Owner email: `academytrishavictory@gmail.com`
 1. Sign in at [bunny.net](https://bunny.net) → **CDN → Add Pull Zone**.
    - Origin URL: `https://<B2_BUCKET_NAME>.s3.<B2_REGION>.backblazeb2.com`
    - Name: e.g. `tva-video-stream`
-   - Hostname: `https://tva-video-stream.b-cdn.net` (`BUNNY_CDN_HOSTNAME`)
+   - Hostname: `https://tva-video-stream.b-cdn.net` (`BUNNY_CDN_URL`)
 2. Enable **Security → Token Authentication**:
    - Copy the **Token Authentication Key** (`BUNNY_TOKEN_KEY`).
    - Enable **Directory token support** (required so HLS `.m3u8` and `.ts` segments in the same folder share one short-lived `token_path` token).
@@ -100,14 +100,14 @@ RESEND_API_KEY=re_xxxxxxxxxxxxx
 RESEND_FROM_EMAIL=Trisha Victory Academy <alerts@YOUR-VERIFIED-DOMAIN.com>
 
 # Backblaze B2 S3-compatible private bucket
-B2_ENDPOINT=https://s3.us-west-004.backblazeb2.com
+B2_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com
 B2_REGION=us-west-004
 B2_BUCKET_NAME=tva-private-videos
 B2_KEY_ID=your-b2-key-id
-B2_APPLICATION_KEY=your-b2-application-key
+B2_APP_KEY=your-b2-application-key
 
 # Bunny CDN Pull Zone + Token Auth
-BUNNY_CDN_HOSTNAME=tva-video-stream.b-cdn.net
+BUNNY_CDN_URL=https://tva-video-stream.b-cdn.net
 BUNNY_TOKEN_KEY=your-bunny-token-auth-key
 BUNNY_URL_TTL_SECONDS=7200
 
