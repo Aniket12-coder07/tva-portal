@@ -254,7 +254,8 @@ export const CandidateEntryPage: React.FC = () => {
   };
 
   const isSuspended = Boolean(
-    student?.suspended_until && new Date(student.suspended_until) > new Date()
+    student?.status === 'suspended' &&
+      (!student.suspended_until || new Date(student.suspended_until) > new Date())
   );
   const isFirstConsent = Boolean(student && !student.consent_at);
 
@@ -323,14 +324,20 @@ export const CandidateEntryPage: React.FC = () => {
             <ShieldAlert className="mx-auto mb-3 h-10 w-10 text-red-400" aria-hidden="true" />
             <p className="tva-label text-red-400">Access Blocked</p>
             <h1 className="mt-1 font-display text-2xl font-bold uppercase">
-              {student.status === 'banned' ? 'Account Banned' : 'Account Suspended'}
+              {student.status === 'banned'
+                ? 'Account Banned'
+                : student.suspended_until
+                ? 'Account Suspended'
+                : 'Account Timed Out'}
             </h1>
             <p className="mt-3 text-sm text-tva-muted">
               {student.status === 'banned'
                 ? 'Your access to the Trisha Victory Academy portal has been revoked.'
-                : `Your access is temporarily suspended until ${new Date(
-                    student.suspended_until!
-                  ).toLocaleString()}.`}
+                : student.suspended_until
+                ? `Your access is temporarily suspended until ${new Date(
+                    student.suspended_until
+                  ).toLocaleString()}.`
+                : 'Your account is temporarily timed out until the academy Owner reviews the alert and allows you back.'}
             </p>
             {student.ban_reason && (
               <p className="mt-2 rounded-xl border border-tva-border bg-tva-panel p-3 text-xs text-tva-text">

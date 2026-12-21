@@ -13,10 +13,12 @@ import {
   Users,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { callEdgeFunction } from '../../lib/edgeFunctions';
 import { useAuth } from '../../auth/AuthContext';
 
 interface SecurityAlertRow {
   id: string;
+  student_id: string | null;
   student_name: string;
   student_email: string;
   batch_name: string | null;
@@ -64,7 +66,7 @@ export const OwnerOverviewPage: React.FC = () => {
     const [alertRes, studRes, vidRes, matRes, progRes] = await Promise.all([
       supabase
         .from('security_alerts')
-        .select('id, student_name, student_email, batch_name, alert_type, page_path, created_at')
+        .select('id, student_id, student_name, student_email, batch_name, alert_type, page_path, created_at')
         .eq('is_resolved', false)
         .order('created_at', { ascending: false })
         .limit(20),
@@ -103,6 +105,20 @@ export const OwnerOverviewPage: React.FC = () => {
   const handleResolveAlert = async (id: string) => {
     if (!supabase || !isOwner) return;
     await supabase.from('security_alerts').update({ is_resolved: true }).eq('id', id);
+    await loadData();
+  };
+
+  const handleAllowStudentBack = async (alert: SecurityAlertRow) => {
+    if (!supabase || !isOwner || !alert.student_id) return;
+    await callEdgeFunction(
+      'manage-student-status',
+      { action: 'unban', studentId: alert.student_id },
+      { requireAuth: true }
+    );
+    await supabase
+      .from('security_alerts')
+      .update({ is_resolved: true })
+      .eq('student_id', alert.student_id);
     await loadData();
   };
 
@@ -189,14 +205,26 @@ export const OwnerOverviewPage: React.FC = () => {
                     Page: {a.page_path} · {new Date(a.created_at).toLocaleString()}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleResolveAlert(a.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-tva-border px-2.5 py-1 text-[11px] font-semibold text-tva-text hover:border-tva-accent"
-                >
-                  <Check className="h-3 w-3 text-tva-accent" aria-hidden="true" />
-                  <span>Resolve</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {a.student_id && (
+                    <button
+                      type="button"
+                      onClick={() => handleAllowStudentBack(a)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-tva-accent px-2.5 py-1 text-[11px] font-semibold text-tva-accent-contrast hover:opacity-90"
+                    >
+                      <Shield className="h-3 w-3" aria-hidden="true" />
+                      <span>Allow Back</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleResolveAlert(a.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-tva-border px-2.5 py-1 text-[11px] font-semibold text-tva-text hover:border-tva-accent"
+                  >
+                    <Check className="h-3 w-3 text-tva-accent" aria-hidden="true" />
+                    <span>Resolve</span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -210,7 +238,7 @@ export const OwnerOverviewPage: React.FC = () => {
             className="tva-glass rounded-2xl p-5 transition-colors hover:border-tva-accent"
           >
             <Film className="h-6 w-6 text-tva-accent" aria-hidden="true" />
-            <h2 className="mt-3 font-display text-lg font-bold">Video Manager (B2/Bunny)</h2>
+            <h2 className="mt-3 font-display text-lg font-bold">Video Manager (IDrive e2)</h2>
             <p className="mt-1 text-xs text-tva-muted">
               Upload 5–7 GB+ resumable lectures, track HLS processing, edit metadata.
             </p>

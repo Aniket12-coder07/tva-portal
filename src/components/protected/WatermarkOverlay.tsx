@@ -36,7 +36,8 @@ export const WatermarkOverlay: React.FC = () => {
         {Array.from({ length: 15 }).map((_, idx) => (
           <div
             key={idx}
-            className="flex items-center justify-center whitespace-nowrap text-[11px] font-semibold tracking-wider text-tva-text/25"
+            className="flex items-center justify-center whitespace-nowrap text-[11px] font-semibold tracking-wider text-white/30"
+            style={{ textShadow: '0 1px 3px rgba(0,0,0,0.65)' }}
           >
             {label}
           </div>
