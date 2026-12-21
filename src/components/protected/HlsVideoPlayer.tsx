@@ -79,6 +79,26 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
         enableWorker: true,
         lowLatencyMode: false,
         maxBufferLength: 30,
+        xhrSetup: (xhr, reqUrl) => {
+          // Attach Supabase auth token when fetching AES-128 HLS decryption keys
+          if (reqUrl.includes('/api/videos/') && reqUrl.endsWith('/key')) {
+            const raw = Object.keys(localStorage).find(
+              (k) => k.startsWith('sb-') && k.endsWith('-auth-token')
+            );
+            if (raw) {
+              try {
+                const parsed = JSON.parse(localStorage.getItem(raw) || '{}') as {
+                  access_token?: string;
+                };
+                if (parsed.access_token) {
+                  xhr.setRequestHeader('Authorization', `Bearer ${parsed.access_token}`);
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+        },
       });
       hlsRef.current = hls;
       hls.loadSource(src);
@@ -167,7 +187,8 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
         playsInline
         preload="metadata"
         disablePictureInPicture
-        controlsList="nodownload noplaybackrate"
+        disableRemotePlayback
+        controlsList="nodownload noplaybackrate noremoteplayback"
         onContextMenu={(e) => e.preventDefault()}
         onClick={togglePlay}
         onWaiting={() => setBuffering(true)}

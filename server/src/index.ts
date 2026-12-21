@@ -229,7 +229,19 @@ async function processVideoJob(videoId: string, objectKey: string) {
       thumbFile,
     ]).catch(() => {});
 
-    // 3. Multi-bitrate HLS conversion (480p, 720p, optional 1080p)
+    // 3. Multi-bitrate AES-128 ENCRYPTED HLS conversion (480p, 720p, optional 1080p)
+    //    Stops IDM / download managers from saving plain playable video files!
+    const hlsKeyHex = crypto.randomBytes(16).toString('hex');
+    const hlsKeyBytes = Buffer.from(hlsKeyHex, 'hex');
+    const keyFilePath = path.join(workDir, 'enc.key');
+    const keyInfoPath = path.join(workDir, 'enc.keyinfo');
+    await fsp.writeFile(keyFilePath, hlsKeyBytes);
+    const serverBaseUrl = (process.env.PUBLIC_SERVER_URL ?? '').replace(/\/+$/, '');
+    const keyUri = serverBaseUrl
+      ? `${serverBaseUrl}/api/videos/${videoId}/key`
+      : `https://invalid.local/key`;
+    await fsp.writeFile(keyInfoPath, `${keyUri}\n${keyFilePath}\n${crypto.randomBytes(16).toString('hex')}\n`);
+
     const qualities: Array<{ name: string; scale: string; bitrate: string; audio: string }> = [
       { name: '480p', scale: '854:480', bitrate: '900k', audio: '96k' },
       { name: '720p', scale: '1280:720', bitrate: '2200k', audio: '128k' },
@@ -243,7 +255,7 @@ async function processVideoJob(videoId: string, objectKey: string) {
       const qDir = path.join(outDir, q.name);
       await fsp.mkdir(qDir, { recursive: true });
 
-      await runCommand('ffmpeg', [
+      const ffmpegArgs = [
         '-y',
         '-i',
         inputFile,
@@ -267,15 +279,35 @@ async function processVideoJob(videoId: string, objectKey: string) {
         '6',
         '-hls_playlist_type',
         'vod',
+      ];
+      if (serverBaseUrl) {
+        ffmpegArgs.push('-hls_key_info_file', keyInfoPath);
+      }
+      ffmpegArgs.push(
         '-hls_segment_filename',
         path.join(qDir, 'seg_%04d.ts'),
-        path.join(qDir, 'index.m3u8'),
-      ]);
+        path.join(qDir, 'index.m3u8')
+      );
+
+      await runCommand('ffmpeg', ffmpegArgs);
 
       const bw = parseInt(q.bitrate, 10) * 1000;
       const res = q.scale.replace(':', 'x');
       masterLines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${bw},RESOLUTION=${res}`);
       masterLines.push(`${q.name}/index.m3u8`);
+    }
+
+    // Store AES-128 key privately in Supabase settings/storage? Wait: store encrypted key in private bucket path!
+    if (serverBaseUrl) {
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: B2_BUCKET,
+          Key: `keys/${videoId}.key`,
+          Body: hlsKeyBytes,
+          ContentType: 'application/octet-stream',
+          CacheControl: 'private, no-store',
+        })
+      );
     }
 
     await fsp.writeFile(path.join(outDir, 'master.m3u8'), masterLines.join('\n') + '\n');
@@ -337,6 +369,68 @@ app.get('/health', (_req, res) => {
       bunny: Boolean(BUNNY_CDN_URL),
     },
   });
+});
+
+// Authenticated AES-128 HLS decryption key endpoint (prevents downloading encrypted .ts segments)
+app.get('/api/videos/:videoId/key', async (req, res) => {
+  if (!supabase || !s3 || !B2_BUCKET) return res.status(503).send('Not configured');
+  const authHeader = req.header('authorization');
+  if (!authHeader?.startsWith('Bearer ')) return res.status(401).send('Unauthorized');
+
+  const token = authHeader.slice(7).trim();
+  const { data: userData, error: authErr } = await supabase.auth.getUser(token);
+  if (authErr || !userData.user) return res.status(401).send('Invalid session');
+
+  const videoId = req.params.videoId;
+  const { data: staffRow } = await supabase
+    .from('staff')
+    .select('role')
+    .eq('user_id', userData.user.id)
+    .maybeSingle();
+
+  if (!staffRow) {
+    const { data: student } = await supabase
+      .from('students')
+      .select('batch_id, status, suspended_until')
+      .eq('user_id', userData.user.id)
+      .maybeSingle();
+    const isSuspended =
+      student?.suspended_until && new Date(student.suspended_until) > new Date();
+    if (!student || student.status !== 'active' || isSuspended) {
+      return res.status(403).send('Forbidden');
+    }
+    const { data: video } = await supabase
+      .from('batch_videos')
+      .select('batch_id, is_published, upload_status')
+      .eq('id', videoId)
+      .maybeSingle();
+    if (!video || !video.is_published || video.upload_status !== 'ready') {
+      return res.status(404).send('Unavailable');
+    }
+    if (video.batch_id !== student.batch_id) {
+      const { data: sb } = await supabase
+        .from('student_batches')
+        .select('batch_id')
+        .eq('student_id', userData.user.id)
+        .eq('batch_id', video.batch_id)
+        .maybeSingle();
+      if (!sb) return res.status(403).send('Forbidden');
+    }
+  }
+
+  try {
+    const keyObj = await s3.send(new GetObjectCommand({ Bucket: B2_BUCKET, Key: `keys/${videoId}.key` }));
+    if (!keyObj.Body) return res.status(404).send('Key missing');
+    const chunks: Buffer[] = [];
+    for await (const chunk of keyObj.Body as AsyncIterable<Buffer>) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(Buffer.concat(chunks));
+  } catch {
+    return res.status(404).send('Key not found');
+  }
 });
 
 // Trigger background FFmpeg HLS processing after Backblaze B2 multipart upload completes

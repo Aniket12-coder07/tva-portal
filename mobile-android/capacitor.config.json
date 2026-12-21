@@ -1,0 +1,15 @@
+{
+  "appId": "com.trishavictoryacademy.portal",
+  "appName": "TVA Portal",
+  "webDir": "www",
+  "server": {
+    "url": "https://tva-portal.vercel.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "tva-portal.vercel.app",
+      "wbtbnjaofljgvuovxgbi.supabase.co",
+      "s3.ap-southeast-1.idrivee2.com",
+      "accounts.google.com"
+    ]
+  }
+}

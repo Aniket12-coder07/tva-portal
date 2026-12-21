@@ -163,6 +163,17 @@ export const ProtectedContentGuard: React.FC<ProtectedContentGuardProps> = ({
       }
     };
 
+    // Fast focus poll catches OS overlays (e.g. Windows Snipping Tool / Game Bar)
+    // that grab focus without always firing a keypress event inside the browser.
+    const focusPoll = setInterval(() => {
+      if (document.hidden || !document.hasFocus()) {
+        pauseEmbeddedMedia();
+        setObscured(true);
+      } else {
+        setObscured(false);
+      }
+    }, 250);
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('focus', handleFocus);
@@ -170,6 +181,7 @@ export const ProtectedContentGuard: React.FC<ProtectedContentGuardProps> = ({
     window.addEventListener('keyup', handleKeyUp, true);
 
     return () => {
+      clearInterval(focusPoll);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('focus', handleFocus);
@@ -226,16 +238,16 @@ export const ProtectedContentGuard: React.FC<ProtectedContentGuardProps> = ({
         className="tva-protected-surface relative select-none overflow-hidden rounded-2xl border border-tva-border bg-tva-panel"
         style={{ WebkitUserSelect: 'none', userSelect: 'none' }}
       >
-        <div className={obscured ? 'pointer-events-none blur-xl transition-all' : 'transition-all'}>
+        <div className={obscured ? 'pointer-events-none opacity-0 transition-none' : 'transition-opacity duration-150'}>
           {children}
         </div>
 
         {showWatermark && <WatermarkOverlay />}
 
         {obscured && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-tva-bg/85 p-4 text-center">
-            <p className="text-sm font-semibold text-tva-text">
-              Content hidden while tab is inactive. Click back into this window to continue.
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-black p-4 text-center">
+            <p className="text-sm font-semibold text-white">
+              Protected content hidden while window is inactive. Click back into this window to resume.
             </p>
           </div>
         )}
