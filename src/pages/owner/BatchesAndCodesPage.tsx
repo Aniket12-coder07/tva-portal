@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Film, KeyRound, Pencil, Plus, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Copy, Film, KeyRound, Pencil, Plus, PowerOff, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../auth/AuthContext';
 
@@ -204,70 +205,6 @@ export const BatchesAndCodesPage: React.FC = () => {
     await fetchBatches();
   };
 
-  const handleAddBatchVideo = async (
-    batchId: string,
-    payload: {
-      title: string;
-      topic: string;
-      dateLabel: string;
-      videoUrl: string;
-      videoFile: File | null;
-    }
-  ) => {
-    if (!supabase) return;
-    setErrorMsg(null);
-
-    let storagePath: string | null = null;
-    if (payload.videoFile) {
-      const allowed = ['video/mp4', 'video/webm', 'video/quicktime'];
-      if (!allowed.includes(payload.videoFile.type)) {
-        setErrorMsg('Only MP4, WebM, or MOV video files are allowed.');
-        return;
-      }
-      if (payload.videoFile.size > 50 * 1024 * 1024) {
-        setErrorMsg('Uploaded video file must be 50 MB or smaller (use a Video URL for larger files).');
-        return;
-      }
-      const ext = payload.videoFile.name.split('.').pop()?.toLowerCase() ?? 'mp4';
-      storagePath = `${batchId}/${crypto.randomUUID()}.${ext}`;
-      const { error: upErr } = await supabase.storage
-        .from('videos')
-        .upload(storagePath, payload.videoFile, { contentType: payload.videoFile.type });
-      if (upErr) {
-        setErrorMsg(upErr.message);
-        return;
-      }
-    } else if (!payload.videoUrl.trim()) {
-      setErrorMsg('Please upload a video file or enter a video URL.');
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('batch_videos')
-      .insert({
-        batch_id: batchId,
-        title: payload.title.trim(),
-        topic: payload.topic.trim() || null,
-        date_label: payload.dateLabel.trim() || null,
-        video_url: payload.videoUrl.trim() || null,
-        storage_path: storagePath,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      if (storagePath) await supabase.storage.from('videos').remove([storagePath]);
-      setErrorMsg(error.message);
-      return;
-    }
-    await logAudit('batch_video_added', data.id, {
-      batchId,
-      title: data.title,
-      uploadedFile: Boolean(storagePath),
-    });
-    await fetchBatches();
-  };
-
   const handleDeleteBatchVideo = async (video: BatchVideoRow) => {
     if (!supabase) return;
     setErrorMsg(null);
@@ -418,7 +355,6 @@ export const BatchesAndCodesPage: React.FC = () => {
               onUpdate={handleUpdateBatch}
               onManageCode={handleManageCode}
               onDelete={handleDeleteBatch}
-              onAddVideo={handleAddBatchVideo}
               onDeleteVideo={handleDeleteBatchVideo}
             />
           ))
@@ -438,16 +374,6 @@ interface BatchItemCardProps {
   ) => Promise<void>;
   onManageCode: (batch: BatchRow, action: 'set' | 'disable') => Promise<void>;
   onDelete: (batch: BatchRow) => Promise<void>;
-  onAddVideo: (
-    batchId: string,
-    payload: {
-      title: string;
-      topic: string;
-      dateLabel: string;
-      videoUrl: string;
-      videoFile: File | null;
-    }
-  ) => Promise<void>;
   onDeleteVideo: (video: BatchVideoRow) => Promise<void>;
 }
 
@@ -458,18 +384,11 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
   onUpdate,
   onManageCode,
   onDelete,
-  onAddVideo,
   onDeleteVideo,
 }) => {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(batch.name);
   const [playlistDraft, setPlaylistDraft] = useState(batch.youtube_playlist_url ?? '');
-  const [vidTitle, setVidTitle] = useState('');
-  const [vidTopic, setVidTopic] = useState('');
-  const [vidDate, setVidDate] = useState('');
-  const [vidUrl, setVidUrl] = useState('');
-  const [vidFile, setVidFile] = useState<File | null>(null);
-  const [uploadingVid, setUploadingVid] = useState(false);
 
   return (
     <div className="tva-glass rounded-2xl p-5">
@@ -601,83 +520,21 @@ const BatchItemCard: React.FC<BatchItemCardProps> = ({
         </label>
       </div>
 
-      {/* Normal / Direct Video Uploads & URLs */}
+      {/* Large Cloud Video Uploads (IDrive e2 — NO 50 MB limit!) */}
       <div className="mt-4 space-y-3 border-t border-tva-border/60 pt-4">
-        <p className="tva-label flex items-center gap-1.5 text-tva-accent">
-          <Film className="h-3.5 w-3.5" aria-hidden="true" />
-          Upload Video File (up to 50 MB) or Paste Video URL
-        </p>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!vidTitle.trim() || (!vidUrl.trim() && !vidFile)) return;
-            setUploadingVid(true);
-            await onAddVideo(batch.id, {
-              title: vidTitle,
-              topic: vidTopic,
-              dateLabel: vidDate,
-              videoUrl: vidUrl,
-              videoFile: vidFile,
-            });
-            setUploadingVid(false);
-            setVidTitle('');
-            setVidTopic('');
-            setVidDate('');
-            setVidUrl('');
-            setVidFile(null);
-          }}
-          className="space-y-2"
-        >
-          <div className="grid gap-2 sm:grid-cols-4">
-            <input
-              type="text"
-              required
-              value={vidTitle}
-              onChange={(e) => setVidTitle(e.target.value)}
-              placeholder="Video title"
-              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-            />
-            <input
-              type="text"
-              value={vidTopic}
-              onChange={(e) => setVidTopic(e.target.value)}
-              placeholder="Topic (optional)"
-              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-            />
-            <input
-              type="text"
-              value={vidDate}
-              onChange={(e) => setVidDate(e.target.value)}
-              placeholder="Date (optional)"
-              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-            />
-            <input
-              type="url"
-              value={vidUrl}
-              onChange={(e) => setVidUrl(e.target.value)}
-              placeholder="Or paste URL (https://...)"
-              disabled={Boolean(vidFile)}
-              className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text disabled:opacity-40"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <input
-              type="file"
-              accept="video/mp4,video/webm,video/quicktime"
-              onChange={(e) => setVidFile(e.target.files?.[0] ?? null)}
-              className="text-xs text-tva-muted"
-            />
-            <button
-              type="submit"
-              disabled={busy || uploadingVid}
-              className="rounded-xl bg-tva-accent px-4 py-1.5 text-xs font-semibold text-tva-accent-contrast disabled:opacity-50"
-            >
-              {uploadingVid ? 'Uploading…' : 'Add Video'}
-            </button>
-          </div>
-        </form>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="tva-label flex items-center gap-1.5 text-tva-accent">
+            <Film className="h-3.5 w-3.5" aria-hidden="true" />
+            Lecture Videos ({videos.length}) · IDrive e2 Cloud Storage (No 50 MB limit)
+          </p>
+          <Link
+            to={`/owner/videos?batch=${encodeURIComponent(batch.id)}`}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-tva-accent px-4 py-2 text-xs font-semibold text-tva-accent-contrast hover:opacity-90"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Upload Large Video (1 GB – 320 GB)</span>
+          </Link>
+        </div>
 
         {videos.length > 0 && (
           <div className="space-y-1.5">

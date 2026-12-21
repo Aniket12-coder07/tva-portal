@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Edit3,
@@ -121,13 +122,15 @@ function fmtBytes(bytes: number): string {
 
 export const VideosManagerPage: React.FC = () => {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const requestedBatchId = searchParams.get('batch') ?? '';
   const [batches, setBatches] = useState<BatchOption[]>([]);
   const [videos, setVideos] = useState<VideoRow[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Upload Form
-  const [batchId, setBatchId] = useState('');
+  const [batchId, setBatchId] = useState(requestedBatchId);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [subject, setSubject] = useState('SSB Complete');
@@ -136,7 +139,7 @@ export const VideosManagerPage: React.FC = () => {
   const [publishAt, setPublishAt] = useState('');
   const [isPublished, setIsPublished] = useState(true);
   const [file, setFile] = useState<File | null>(null);
-  const [storageMode, setStorageMode] = useState<'b2' | 'supabase'>('b2');
+  const storageMode = 'b2' as 'b2' | 'supabase';
 
   // Multipart progress, speed & pause/resume
   const [uploading, setUploading] = useState(false);
@@ -183,9 +186,13 @@ export const VideosManagerPage: React.FC = () => {
     ]);
     const bList = (bRes.data ?? []) as BatchOption[];
     setBatches(bList);
-    if (bList.length > 0 && !batchId) setBatchId(bList[0].id);
+    if (requestedBatchId && bList.some((b) => b.id === requestedBatchId)) {
+      setBatchId((prev) => prev || requestedBatchId);
+    } else if (bList.length > 0 && !batchId) {
+      setBatchId(bList[0].id);
+    }
     setVideos((vRes.data ?? []) as unknown as VideoRow[]);
-  }, [batchId]);
+  }, [batchId, requestedBatchId]);
 
   useEffect(() => {
     loadAll();
@@ -634,15 +641,9 @@ export const VideosManagerPage: React.FC = () => {
             <span>Upload Lecture Video</span>
           </h2>
 
-          <select
-            value={storageMode}
-            onChange={(e) => setStorageMode(e.target.value as 'b2' | 'supabase')}
-            aria-label="Storage target"
-            className="rounded-xl border border-tva-border bg-tva-panel px-3 py-1.5 text-xs text-tva-text"
-          >
-            <option value="b2">Private Cloud Storage (IDrive e2 / S3 · 5–7 GB+ Multipart)</option>
-            <option value="supabase">Supabase Private Storage (Max 50 MB)</option>
-          </select>
+          <span className="rounded-full border border-tva-accent/40 bg-tva-panel px-3 py-1 text-[11px] font-semibold text-tva-accent">
+            IDrive e2 Private Cloud (Singapore) · Up to 320 GB/file · 4× Parallel Upload
+          </span>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
