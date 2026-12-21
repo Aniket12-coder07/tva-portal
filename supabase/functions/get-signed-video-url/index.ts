@@ -3,6 +3,7 @@ import { getAdminClient, requireUser } from '../_shared/supabaseAdmin.ts';
 import {
   createB2PresignedUrl,
   getB2Config,
+  inferVideoMimeType,
   signBunnyCdnUrl,
   signCdnProxyUrl,
 } from '../_shared/b2AndBunny.ts';
@@ -22,17 +23,30 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Unauthorized' }, 401);
     }
 
-    const { data: student } = await admin
-      .from('students')
-      .select('batch_id, status, suspended_until')
+    // Allow staff (owner/mentor/uploader) to preview any video, or active enrolled students
+    const { data: staffRow } = await admin
+      .from('staff')
+      .select('role')
       .eq('user_id', user.id)
       .maybeSingle();
 
-    const isSuspended =
-      student?.suspended_until && new Date(student.suspended_until) > new Date();
+    const isStaff = Boolean(staffRow && ['owner', 'mentor', 'uploader'].includes(staffRow.role));
 
-    if (!student || student.status !== 'active' || isSuspended) {
-      return jsonResponse({ error: 'Forbidden: Active student access required.' }, 403);
+    const { data: student } = isStaff
+      ? { data: null }
+      : await admin
+          .from('students')
+          .select('batch_id, status, suspended_until')
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+    if (!isStaff) {
+      const isSuspended =
+        student?.suspended_until && new Date(student.suspended_until) > new Date();
+
+      if (!student || student.status !== 'active' || isSuspended) {
+        return jsonResponse({ error: 'Forbidden: Active student access required.' }, 403);
+      }
     }
 
     const { videoId } = (await req.json()) as { videoId?: string };
@@ -52,28 +66,32 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Video not found.' }, 404);
     }
 
-    // Verify batch ownership (primary batch OR multi-batch enrollment)
-    let hasAccess = video.batch_id === student.batch_id;
-    if (!hasAccess) {
-      const { data: sb } = await admin
-        .from('student_batches')
-        .select('batch_id')
-        .eq('student_id', user.id)
-        .eq('batch_id', video.batch_id)
-        .maybeSingle();
-      hasAccess = Boolean(sb);
-    }
+    if (!isStaff) {
+      // Verify batch ownership (primary batch OR multi-batch enrollment)
+      let hasAccess = video.batch_id === student!.batch_id;
+      if (!hasAccess) {
+        const { data: sb } = await admin
+          .from('student_batches')
+          .select('batch_id')
+          .eq('student_id', user.id)
+          .eq('batch_id', video.batch_id)
+          .maybeSingle();
+        hasAccess = Boolean(sb);
+      }
 
-    if (!hasAccess) {
-      return jsonResponse({ error: 'Forbidden: Video belongs to another batch.' }, 403);
-    }
+      if (!hasAccess) {
+        return jsonResponse({ error: 'Forbidden: Video belongs to another batch.' }, 403);
+      }
 
-    if (
-      !video.is_published ||
-      video.upload_status !== 'ready' ||
-      (video.publish_at && new Date(video.publish_at) > new Date())
-    ) {
-      return jsonResponse({ error: 'Video is not available yet.' }, 403);
+      if (
+        !video.is_published ||
+        video.upload_status !== 'ready' ||
+        (video.publish_at && new Date(video.publish_at) > new Date())
+      ) {
+        return jsonResponse({ error: 'Video is not available yet.' }, 403);
+      }
+    } else if (video.upload_status !== 'ready') {
+      return jsonResponse({ error: `Video status is "${video.upload_status}", not ready yet.` }, 400);
     }
 
     // 1. Private S3-compatible storage (IDrive e2 / R2 / B2)
@@ -102,7 +120,17 @@ Deno.serve(async (req) => {
         }
         const cfg = getB2Config();
         if (cfg) {
-          const s3Signed = await createB2PresignedUrl(cfg, 'GET', video.b2_object_key, {}, 3600);
+          const videoMime = inferVideoMimeType(video.b2_object_key);
+          const s3Signed = await createB2PresignedUrl(
+            cfg,
+            'GET',
+            video.b2_object_key,
+            {
+              'response-content-type': videoMime,
+              'response-content-disposition': 'inline',
+            },
+            3600
+          );
           return jsonResponse({ signedUrl: s3Signed, isHls: false, provider: 's3_direct' });
         }
       }

@@ -103,6 +103,7 @@ export const RecordingsPage: React.FC = () => {
     }
 
     setSigning(true);
+    setErrorMsg(null);
     setStreamInfo(null);
     callEdgeFunction<{ signedUrl?: string; isHls?: boolean }>(
       'get-signed-video-url',

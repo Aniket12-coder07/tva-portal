@@ -3,6 +3,7 @@ import { getAdminClient, requireOwner } from '../_shared/supabaseAdmin.ts';
 import {
   createB2PresignedUrl,
   getB2Config,
+  inferVideoMimeType,
   signedB2Request,
 } from '../_shared/b2AndBunny.ts';
 
@@ -83,7 +84,10 @@ Deno.serve(async (req) => {
       const videoUuid = crypto.randomUUID();
       const objectKey = `raw/${body.batchId}/${videoUuid}.${ext}`;
 
-      const initRes = await signedB2Request(cfg, 'POST', objectKey, { uploads: '' });
+      const initMime = body.contentType && body.contentType.startsWith('video/')
+        ? body.contentType
+        : inferVideoMimeType(body.fileName);
+      const initRes = await signedB2Request(cfg, 'POST', objectKey, { uploads: '' }, '', initMime);
       if (!initRes.ok) {
         const text = await initRes.text();
         return jsonResponse({ error: `B2 init failed: ${text}` }, 502);

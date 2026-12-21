@@ -57,6 +57,7 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
   const [speed, setSpeed] = useState(1);
   const [levels, setLevels] = useState<Array<{ index: number; label: string }>>([]);
   const [selectedLevel, setSelectedLevel] = useState<number>(-1); // -1 = Auto
+  const [buffering, setBuffering] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,6 +98,7 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
     } else {
       // Safari native HLS or direct MP4/WebM
       video.src = src;
+      video.load();
     }
 
     return () => {
@@ -163,10 +165,28 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
       <video
         ref={videoRef}
         playsInline
+        preload="metadata"
         disablePictureInPicture
         controlsList="nodownload noplaybackrate"
         onContextMenu={(e) => e.preventDefault()}
         onClick={togglePlay}
+        onWaiting={() => setBuffering(true)}
+        onCanPlay={() => setBuffering(false)}
+        onPlaying={() => {
+          setBuffering(false);
+          setPlaying(true);
+        }}
+        onError={() => {
+          setBuffering(false);
+          const err = videoRef.current?.error;
+          const codeMap: Record<number, string> = {
+            1: 'Video loading was aborted.',
+            2: 'Network error while streaming video. Please check your connection and retry.',
+            3: 'Browser could not decode this video format. Convert to H.264 MP4 and re-upload.',
+            4: 'Video stream format not supported or link expired. Refresh the page and retry.',
+          };
+          setErrorMsg(codeMap[err?.code ?? 0] ?? 'Unable to play this video. Please refresh and retry.');
+        }}
         onPlay={() => setPlaying(true)}
         onPause={() => {
           setPlaying(false);
@@ -202,6 +222,14 @@ export const HlsVideoPlayer: React.FC<HlsVideoPlayerProps> = ({
         className="aspect-video w-full cursor-pointer bg-black"
         aria-label={title}
       />
+
+      {buffering && !errorMsg && (
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center">
+          <span className="rounded-full bg-black/70 px-3 py-1 text-[11px] text-white/90">
+            Buffering…
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="bg-red-950/90 px-4 py-2 text-center text-xs text-red-200">{errorMsg}</div>

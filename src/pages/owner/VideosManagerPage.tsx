@@ -152,6 +152,26 @@ export const VideosManagerPage: React.FC = () => {
   // Edit metadata modal
   const [editing, setEditing] = useState<VideoRow | null>(null);
 
+  // Owner preview modal (unrestricted)
+  const [previewVideo, setPreviewVideo] = useState<{ title: string; url: string } | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+
+  const handlePreview = async (v: VideoRow) => {
+    setErrorMsg(null);
+    setPreviewLoadingId(v.id);
+    const res = await callEdgeFunction<{ signedUrl?: string }>(
+      'get-signed-video-url',
+      { videoId: v.id },
+      { requireAuth: true }
+    );
+    setPreviewLoadingId(null);
+    if (!res.ok || !res.data?.signedUrl) {
+      setErrorMsg(res.error ?? 'Could not load video preview.');
+      return;
+    }
+    setPreviewVideo({ title: v.title, url: res.data.signedUrl });
+  };
+
   const loadAll = useCallback(async () => {
     if (!supabase) return;
     const [bRes, vRes] = await Promise.all([
@@ -811,6 +831,17 @@ export const VideosManagerPage: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
+              {v.upload_status === 'ready' && (
+                <button
+                  type="button"
+                  disabled={previewLoadingId === v.id}
+                  onClick={() => handlePreview(v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-tva-accent/50 px-2.5 py-1.5 text-tva-accent hover:bg-tva-panel disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{previewLoadingId === v.id ? 'Loading…' : 'Preview'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setEditing(v)}
@@ -831,6 +862,37 @@ export const VideosManagerPage: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {/* Owner Preview Modal (Unrestricted) */}
+      {previewVideo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="tva-glass w-full max-w-3xl space-y-3 rounded-2xl p-4 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-tva-text">
+                Preview: {previewVideo.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(null)}
+                className="rounded-lg border border-tva-border px-3 py-1 hover:border-tva-accent"
+              >
+                Close
+              </button>
+            </div>
+            <video
+              src={previewVideo.url}
+              controls
+              autoPlay
+              playsInline
+              preload="metadata"
+              className="aspect-video w-full rounded-xl bg-black"
+            />
+            <p className="text-[11px] text-tva-muted">
+              Owner preview has no watermark or download restrictions.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Edit Video Modal */}
       {editing && (

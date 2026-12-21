@@ -64,12 +64,31 @@ async function getSigningKey(appKey: string, dateStamp: string, region: string):
   return hmacSha256(kService, 'aws4_request');
 }
 
+export function inferVideoMimeType(objectKeyOrName: string): string {
+  const ext = objectKeyOrName.split('?')[0].split('.').pop()?.toLowerCase() ?? 'mp4';
+  switch (ext) {
+    case 'webm':
+      return 'video/webm';
+    case 'mov':
+      return 'video/quicktime';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'm3u8':
+      return 'application/vnd.apple.mpegurl';
+    case 'm4v':
+    case 'mp4':
+    default:
+      return 'video/mp4';
+  }
+}
+
 export async function signedB2Request(
   cfg: B2Config,
   method: string,
   objectKey: string,
   queryParams: Record<string, string> = {},
-  body = ''
+  body = '',
+  contentTypeHeader?: string
 ): Promise<Response> {
   const { amzDate, dateStamp } = amzDates();
   const host = cfg.endpoint;
@@ -110,6 +129,7 @@ export async function signedB2Request(
     `AWS4-HMAC-SHA256 Credential=${cfg.keyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
   const url = `https://${host}${canonicalUri}${sortedQuery ? `?${sortedQuery}` : ''}`;
+  const finalContentType = contentTypeHeader ?? (body ? 'application/xml' : undefined);
 
   return fetch(url, {
     method,
@@ -117,7 +137,7 @@ export async function signedB2Request(
       Authorization: authorization,
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
-      ...(body ? { 'Content-Type': 'application/xml' } : {}),
+      ...(finalContentType ? { 'Content-Type': finalContentType } : {}),
     },
     body: body || undefined,
   });
